@@ -1,5 +1,5 @@
 // "Report a Problem": a small window that sends a message to the project's report service, or opens a GitHub issue
-// with the message filled in. The request goes straight out through URLSession, not through the pages' VPN.
+// with the message filled in. The request takes the pages' route: through the VPN when it's on, held while it's down.
 import Cocoa
 
 enum Report {
@@ -48,14 +48,13 @@ enum Report {
 
     enum Outcome: Equatable { case sent, failed(String) }
 
-    static let session: URLSession = {
+    static let held = "The VPN isn't connected, so nothing was sent without it. Try again once it's connected, or set the VPN to Off."
+
+    static func send(_ body: Data, done: @escaping (Outcome) -> Void) {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 15
         c.timeoutIntervalForResource = 15
-        return URLSession(configuration: c)
-    }()
-
-    static func send(_ body: Data, done: @escaping (Outcome) -> Void) {
+        guard let session = NetworkRoute.session(for: endpoint, c) else { return DispatchQueue.main.async { done(.failed(held)) } }
         var r = URLRequest(url: endpoint, timeoutInterval: 15)
         r.httpMethod = "POST"
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
@@ -67,12 +66,14 @@ enum Report {
                 : .failed(reason(status: status, error: json?["error"] as? String, timedOut: (error as? URLError)?.code == .timedOut))
             DispatchQueue.main.async { done(outcome) }
         }.resume()
+        session.finishTasksAndInvalidate()
     }
 
     /// Why it wasn't sent, in plain words. Status 0: no answer at all.
     static func reason(status: Int, error: String?, timedOut: Bool = false) -> String {
         switch (status, error) {
         case (_, "mail-not-configured"): return "The report service isn't set up to deliver messages right now."
+        case (_, "busy"): return "Reports are busy today. Try again tomorrow."
         case (_, "rate-limited"), (429, _): return "Too many reports came from your network in a short time. Try again later."
         case (_, "invalid"), (400, _): return "The report service didn't accept it. Check the email address, if you gave one."
         case (0, _): return timedOut ? "The report service didn't answer in time." : "The report service couldn't be reached. Check your internet connection."

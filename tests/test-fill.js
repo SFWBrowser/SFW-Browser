@@ -30,6 +30,20 @@ const assert=(c,m)=>{ if(!c){console.log('FAIL',m); process.exitCode=1} else con
  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
  r=await p.evaluate(()=>document.getElementById('ifr').getBoundingClientRect().width); const r3=await f.evaluate(()=>document.fullscreenElement);
  console.log(r,r3); assert(r===404&&r3===null,'Escape in parent exits iframe fill and inner state');
+ // A frame can't fill the window without a click: a forged message, and a toggle asked of the page from below, do nothing.
+ // Playwright's evaluate counts as a click, so the message goes out from a timer once that activation has run out.
+ await f.evaluate(()=>{ setTimeout(()=>parent.postMessage({__sfwb:'fill',on:true},'*'), 5500); }); await p.waitForTimeout(6000);
+ r=await p.evaluate(()=>document.getElementById('ifr').getBoundingClientRect().width);
+ assert(r===404,`fill message from a frame without a click is ignored: ${r}`);
+ await f.evaluate(()=>parent.postMessage({__sfwb:'toggle'},'*')); await p.waitForTimeout(200);   // even with a click
+ r=await p.evaluate(()=>document.getElementById('player').getBoundingClientRect().width);
+ assert(r===320,`toggle message from a frame below is ignored: ${r}`);
+ // The toolbar toggle reaches a player inside a frame: the frame fills because the page asked it to.
+ await p.goto('file://'+S+'/player-frame.html'); await p.waitForTimeout(300);
+ await p.evaluate(()=>window.__sfwbToggle()); await p.waitForTimeout(200);
+ r=await p.evaluate(()=>document.getElementById('ifr').getBoundingClientRect().width);
+ assert(r===500,`browser toggle fills a player inside a frame: ${r}`);
+ await p.keyboard.press('Escape'); await p.waitForTimeout(100);
  // Absolutely placed video: covers the window at every shape, so object-fit centres it without cropping.
  await p.goto('file://'+S+'/player-abs.html'); await p.waitForTimeout(200); await p.click('#fs');
  for (const [w,h] of [[500,400],[900,300],[300,700]]) {

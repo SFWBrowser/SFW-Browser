@@ -10,6 +10,7 @@ const http = require('node:http');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
 
 const DIR = path.join(__dirname, '..');
+const VERSION = require(path.join(DIR, 'package.json')).version;
 let fails = 0;
 const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++; };
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -27,7 +28,8 @@ const server = http.createServer((req, res) => {
     req.on('data', d => { body += d; });
     req.on('end', () => {
       received.push({ type: req.headers['content-type'], body: JSON.parse(body) });
-      const [status, reply] = answer === 'ok' ? [200, { ok: true }] : [503, { ok: false, error: 'mail-not-configured' }];
+      const [status, reply] = answer === 'ok' ? [200, { ok: true }] : answer === 'busy' ? [429, { ok: false, error: 'busy' }]
+        : [503, { ok: false, error: 'mail-not-configured' }];
       res.writeHead(status, { 'content-type': 'application/json' });
       res.end(JSON.stringify(reply));
     });
@@ -86,7 +88,7 @@ const server = http.createServer((req, res) => {
   let s = await until(() => state());
   ok(s && !s.send && /At least 10 characters/.test(s.count), 'it opens with Send off until there are 10 characters');
   const OS = await M((_, f) => process.mainModule.require(f).osLabel(process.platform, process.getSystemVersion(), process.arch), path.join(DIR, 'lib.js'));
-  ok(s.info === `Also sent: SFW Browser 0.4.0, ${OS}`, 'version and system shown: ' + s.info);
+  ok(s.info === `Also sent: SFW Browser ${VERSION}, ${OS}`, 'version and system shown: ' + s.info);
   ok(s.page === PAGE && s.box, 'the page address is offered: ' + s.page);
   await setTheme('light');
   await shot('empty');
@@ -108,14 +110,14 @@ const server = http.createServer((req, res) => {
   ok(received.length === 1 && received[0].type === 'application/json', 'one JSON POST reached the service');
   const b = received[0]?.body || {};
   ok(b.message === 'The video freezes after a minute in fill-window mode, but the sound goes on.' && b.email === 'me@example.com' && b.source === 'app'
-    && b.version === '0.4.0' && b.os === OS && b.page === PAGE && b.website === '' && Object.keys(b).length === 7,
+    && b.version === VERSION && b.os === OS && b.page === PAGE && b.website === '' && Object.keys(b).length === 7,
     'the body: ' + JSON.stringify(b));
   ok(s.title === 'Thanks, your report was sent' && s.first === 'Okay' && s.second === 'Report on GitHub too', 'success: Okay and Report on GitHub too');
   await shot('sent');
   await R('second.click()');
   const gh = await until(() => M(() => global.opened[0]));
   const q = new URL(gh || 'x:').searchParams;
-  ok(gh?.startsWith('https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml&') && q.get('what') === b.message && q.get('version') === '0.4.0'
+  ok(gh?.startsWith('https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml&') && q.get('what') === b.message && q.get('version') === VERSION
     && q.get('os') === b.os && q.get('source') === 'app' && q.get('title') === b.message.slice(0, 60), 'GitHub too opens the filled-in issue form');
   ok(await until(async () => await visible() === null), 'and the window closes');
 
@@ -143,6 +145,13 @@ const server = http.createServer((req, res) => {
   await R('second.click()');
   s = await state();
   ok(s.form && !s.result && s.message === 'Bookmarks bar disappears after restart.', 'Close goes back to the form with the message kept');
+
+  // 429 busy: the daily cap for everyone; GitHub is offered.
+  answer = 'busy';
+  await R('send.click()');
+  s = await until(async () => { const x = await state(); return x.result && x; });
+  ok(/busy today/.test(s.text) && s.first === 'Report on GitHub', '429 busy: ' + s.text);
+  await R('second.click()');
 
   // No network: the failure; "Report on GitHub" opens the form and closes the window.
   server.close(); server.closeAllConnections();

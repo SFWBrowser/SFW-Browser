@@ -43,6 +43,7 @@ test('GitHub issue address: a long message is trimmed to fit', () => {
 test('failure wording', () => {
   assert.match(lib.reportError(503, 'mail-not-configured'), /isn't set up/);
   assert.match(lib.reportError(429, 'rate-limited'), /Too many reports/);
+  assert.match(lib.reportError(429, 'busy'), /busy today/, 'the daily cap for everyone, not this network');
   assert.match(lib.reportError(400, 'invalid'), /didn't accept/);
   assert.match(lib.reportError(0, null), /couldn't be reached/);
   assert.match(lib.reportError(0, null, true), /in time/);

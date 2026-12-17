@@ -55,12 +55,13 @@ const texts = () => M('return subs.webContents.executeJavaScript(`[...document.q
   ok(await M('return tab.executeJavaScript("typeof window.webkit + typeof window.__sfwbSubs");') === 'undefinedundefined',
     "the page can't see the script or its message handler");
 
-  // The Settings checkbox, with the explanation on hover.
+  // The Settings checkbox, with its explanation.
   await M('tab.sendInputEvent({ type: "keyDown", keyCode: ",", modifiers: ["control"] });');
   const settings = code => M(`const w = BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('sfwb://settings'));
     return w && w.webContents.executeJavaScript(${JSON.stringify(code)});`);
   ok(await until(() => settings('!!document.getElementById("opaqueSubs") && sfwb && 1')), 'Settings opens');
-  ok(/burned into the video can't be exempted/.test(await settings('document.getElementById("opaqueSubsRow").title')), 'the checkbox explains what it can and cannot keep opaque');
+  ok(/burned into the video can't be exempted/.test(await settings('document.getElementById(document.getElementById("opaqueSubs").getAttribute("aria-describedby")).textContent')),
+    'the checkbox explains, in visible text it is described by, what it can and cannot keep opaque');
   ok(await settings('document.getElementById("opaqueSubsRow").textContent.trim()') === 'Keep subtitles* opaque', 'it reads "Keep subtitles* opaque"');
   await settings('document.getElementById("opaqueSubs").click()');
   ok(await until(() => JSON.parse(fs.readFileSync(path.join(userData, 'settings.json'), 'utf8')).opaqueSubs === true, 3000), 'turning it on is saved');

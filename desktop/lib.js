@@ -106,6 +106,18 @@ function passwordHost(s) {
   try { h = new URL(s).hostname; } catch { h = s; }
   return h.toLowerCase().replace(/^www\./, '');
 }
+/** Saved logins are kept per scheme as well as host, so an https login is never offered on http. Entries saved before
+ *  the scheme was kept count as https. */
+function passwordScheme(s) {
+  try { return new URL(s).protocol === 'http:' ? 'http' : 'https'; } catch { return 'https'; }
+}
+const passwordFor = (entry, host, scheme) => entry.host === host && (entry.scheme || 'https') === scheme;
+
+// Site permissions: no prompts; only fullscreen, writing to the clipboard, and mailto: links (to the mail app).
+function permissionAllowed(permission, details = {}) {
+  if (permission === 'openExternal') return /^mailto:/i.test(details.externalURL || '');
+  return permission === 'fullscreen' || permission === 'clipboard-sanitized-write';
+}
 
 // Bookmarks: a tree whose root is the bookmarks bar. A folder has `children`, a link has `url`; order is array order.
 // Version 1 was a flat list of { title, url, folder: "A/B", date }.
@@ -200,7 +212,7 @@ function bmLinks(root) {
 
 // Secure DNS choices, the same as the macOS version.
 const DNS_CHOICES = [
-  { id: 'system', name: 'System DNS (off)', url: '' },
+  { id: 'system', name: "Off: your network's DNS", url: '' },
   { id: 'adguard', name: 'AdGuard DNS: blocks ads and trackers', url: 'https://dns.adguard-dns.com/dns-query', addresses: ['94.140.14.14'] },
   { id: 'mullvad', name: 'Mullvad DNS: blocks ads and trackers', url: 'https://adblock.dns.mullvad.net/dns-query', addresses: ['194.242.2.3'] },
   { id: 'cloudflare', name: 'Cloudflare 1.1.1.1', url: 'https://cloudflare-dns.com/dns-query', addresses: ['1.1.1.1'] },
@@ -214,13 +226,25 @@ const PANIC_CANDIDATES = ['Alt+Shift+Z', 'Alt+Escape', 'Alt+`', 'Control+Escape'
 
 // The browser's own shortcuts, as accelerators: a panic key can't take one of these.
 const APP_SHORTCUTS = ('T Shift+T N W Shift+W L R Shift+R F Shift+F G Shift+G H J D Shift+O Shift+B Tab Shift+Tab PageDown PageUp ' +
-  '1 2 3 4 5 6 7 8 9 = - 0 , F5').split(' ').map(k => 'Control+' + k).concat(['Alt+Left', 'Alt+Right', 'F3', 'Shift+F3', 'F5', 'Shift+F5', 'F6', 'F11']);
+  '1 2 3 4 5 6 7 8 9 = - 0 , F5 Alt+Up Alt+Down Alt+T').split(' ').map(k => 'Control+' + k).concat(['Alt+Left', 'Alt+Right', 'F3', 'Shift+F3', 'F5', 'Shift+F5', 'F6', 'F11']);
 
 /** A panic key must not be typed by accident: it needs a modifier other than Shift alone, or be an F-key. */
 function panicKeyOK(accel) {
   const parts = accel.split('+');
   const key = parts.pop();
   return /^F\d{1,2}$/.test(key) || parts.some(m => m !== 'Shift');
+}
+
+const ACCEL_KEYS = { Space: ' ', Up: 'ArrowUp', Down: 'ArrowDown', Left: 'ArrowLeft', Right: 'ArrowRight', Return: 'Enter', Esc: 'Escape' };
+/** Whether a key press (Electron's before-input-event input) is this accelerator: the panic shortcut's fallback inside
+ *  the browser when the system wouldn't register it. Letters and digits also match by key position (Alt changes them on some layouts). */
+function inputMatches(accel, i) {
+  const parts = String(accel).split('+'), key = parts.pop();
+  const has = names => parts.some(p => names.includes(p));
+  if (has(['Control', 'Ctrl', 'CommandOrControl', 'CmdOrCtrl']) !== !!i.control || has(['Alt', 'Option']) !== !!i.alt
+    || has(['Shift']) !== !!i.shift || has(['Super', 'Meta', 'Command', 'Cmd']) !== !!i.meta) return false;
+  const want = ACCEL_KEYS[key] || key;
+  return i.key.toLowerCase() === want.toLowerCase() || (/^[A-Z0-9]$/i.test(key) && i.code === (/\d/.test(key) ? 'Digit' : 'Key') + key.toUpperCase());
 }
 
 // Report a Problem: the JSON for the report service, the GitHub issue form filled in, and why a send failed.
@@ -257,6 +281,7 @@ function githubIssueURL(message, version, os) {
 /** Why a report wasn't sent, in plain words. Status 0: no answer at all. */
 function reportError(status, error, timedOut) {
   if (error === 'mail-not-configured') return "The report service isn't set up to deliver messages right now.";
+  if (error === 'busy') return 'Reports are busy today: the report service has had all it can take for now.';
   if (error === 'rate-limited' || status === 429) return 'Too many reports came from your network in a short time. Try again later.';
   if (error === 'invalid' || status === 400) return "The report service didn't accept it. Check the email address, if you gave one.";
   if (!status) return timedOut ? "The report service didn't answer in time." : "The report service couldn't be reached. Check your internet connection.";
@@ -265,6 +290,7 @@ function reportError(status, error, timedOut) {
 
 module.exports = {
   bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
-  csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, DNS_CHOICES, PANIC_CANDIDATES, APP_SHORTCUTS, panicKeyOK,
+  csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, passwordScheme, passwordFor, permissionAllowed, DNS_CHOICES, PANIC_CANDIDATES,
+  APP_SHORTCUTS, panicKeyOK, inputMatches,
   osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,
 };

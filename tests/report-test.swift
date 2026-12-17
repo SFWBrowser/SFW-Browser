@@ -1,5 +1,9 @@
 // Checks Report a Problem: the GitHub issue address, the JSON body, and sending to a local stub. See tests/run-report-test.sh.
 import Foundation
+// vpn.swift and dns.swift come along: reports take the pages' route, held while the VPN is chosen but down.
+let defaults = UserDefaults(suiteName: "sfwb-report-test")!
+let supportDir = URL(fileURLWithPath: NSTemporaryDirectory())
+defaults.set("off", forKey: "vpn")
 
 var failures = 0
 func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !ok { failures += 1 } }
@@ -49,6 +53,8 @@ let mail = send("/mail")
 check(why(mail).contains("isn't set up"), "503 mail-not-configured: \(mail)")
 let busy = send("/busy")
 check(why(busy).contains("Too many reports"), "429 rate-limited: \(busy)")
+let capped = send("/full")
+check(why(capped).contains("busy today"), "429 busy (daily cap): \(capped)")
 let gone = send("/nothing-here")
 check(why(gone).contains("error 404"), "other status: \(gone)")
 Report.endpoint = URL(string: "http://127.0.0.1:9/api/report")!   // nothing listens there
@@ -57,6 +63,18 @@ Report.send(Data("{}".utf8)) { down = $0 }
 while down == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
 check(why(down).contains("couldn't be reached"), "network failure: \(down!)")
 check(Report.reason(status: 0, error: nil, timedOut: true).contains("in time"), "timeout wording")
+
+// VPN chosen but not connected: nothing goes out without it (local addresses stay direct, as for pages).
+if NetworkRoute.supported {
+    defaults.set("warp", forKey: "vpn")
+    Report.endpoint = URL(string: "https://sfwbrowser.vercel.app/api/report")!
+    var held: Report.Outcome?
+    Report.send(Data("{}".utf8)) { held = $0 }
+    while held == nil { RunLoop.main.run(until: Date().addingTimeInterval(0.05)) }
+    check(held == .failed(Report.held), "held while the VPN is down: \(held!)")
+    check(send("/ok") == .sent, "a local address still goes direct while the VPN is down")
+    defaults.removePersistentDomain(forName: "sfwb-report-test")
+}
 
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

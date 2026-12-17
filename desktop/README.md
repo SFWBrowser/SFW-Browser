@@ -20,8 +20,8 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.4.1.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.4.1.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.4.2.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.4.2.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the VPN's helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
@@ -38,6 +38,7 @@ npm test             # unit tests: address completion, ad blocker allow list, pa
 npm run test:app     # runs the app through Playwright and checks it end to end
 npm run test:subs    # "Keep subtitles opaque" end to end, offline (local pages; every other host name is refused)
 npm run test:report  # Report a Problem end to end, offline, against a local stub of the report service
+npm run test:hardening  # permissions, the VPN holding pages, panic, session saving and accessibility fixes, offline
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 
@@ -69,7 +70,16 @@ old file as `bookmarks-v1.json`.
 
 ## Differences from the macOS version
 
-- Shortcuts use Ctrl, as in Chrome on Windows. There is no menu bar: right-click the tab bar for New Tab, Reopen Closed
+- Shortcuts use Ctrl, as in Chrome on Windows: Ctrl in place of ⌘ in the shortcut table in `../README.md`, with these
+  differences:
+
+  | Shortcut | Action |
+  |---|---|
+  | Ctrl+Alt+Up / Ctrl+Alt+Down | More opaque / more transparent (⌥⌘↑ / ⌥⌘↓ on macOS) |
+  | Ctrl+Alt+T | Keep on top (⌥⌘T on macOS) |
+  | Alt+Left / Alt+Right | Back / forward |
+
+  There is no menu bar: right-click the tab bar for New Tab, Reopen Closed
   Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, import and export, and Settings.
   Double-click the empty tab bar to maximize the window, and again to restore it.
 - Opacity works on Windows; on Linux the window manager decides, and the slider may do nothing.
@@ -82,4 +92,10 @@ old file as `bookmarks-v1.json`.
 - Ubuntu 23.10 and later block the sandbox that AppImages of Chromium-based apps use; if it doesn't start, see
   Ubuntu's notes on unprivileged user namespaces (AppArmor). The browser doesn't turn the sandbox off by itself.
 - With the VPN on, pages wait until the tunnel is up (a few seconds for WARP, up to a minute for Tor) rather than load
-  around it, and WebRTC is kept inside the tunnel so sites can't see your address that way.
+  around it, and WebRTC is kept inside the tunnel so sites can't see your address that way. If the tunnel can't connect
+  or drops, pages keep waiting (the shield turns red and its panel offers Retry); only turning the VPN off lets them go
+  out directly.
+- Sites get no camera, microphone, location, notifications or clipboard reading, and aren't asked about them; links to
+  other apps don't open, except `mailto:`.
+- If the system won't take the panic shortcut, Settings says so, and the shortcut still works while the browser is in
+  front.

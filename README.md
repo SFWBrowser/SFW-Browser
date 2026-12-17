@@ -55,15 +55,19 @@ load.
 - **Keep on top.** The pin keeps the window above every other window.
 - **Panic key.** A global shortcut (⌥⇧Z on macOS, Alt+Shift+Z on Windows and Linux by default) that works while
   another app is in front. Pick what it does: pause and mute, then minimize; pause, mute and cover the window with
-  another page (Google, a site of your choice or a local HTML file); or quit at once. Press it again
-  to undo the first two. On macOS, hiding to the Dock first shrinks the window to a single point, so the Dock's
+  another page (Google, a site of your choice or a local HTML file); or quit at once. Popovers, dialogs and the
+  other windows go too, and the window title never shows the page. Press it again to undo the first two: what was
+  on screen comes back, and only the videos that were playing play again. If the system or another app takes the
+  key, the browser says so. On macOS, hiding to the Dock first shrinks the window to a single point, so the Dock's
   animation shows nothing of the page.
 - **Fill window with video.** A site's fullscreen button fills the browser window instead of the screen. The
   site's own controls and subtitles come along; the rest of the page is hidden.
 - **Built-in VPN, free and without an account.** On by default: the browser's traffic, and only the browser's,
   goes through Cloudflare WARP. Settings also offers Tor (most private, slower), or off. If a network blocks WARP's
-  port, the next port and address are tried, and a dropped tunnel reconnects by itself. With the VPN on, WebRTC
-  can't show sites your real address.
+  port, the next port and address are tried, and a dropped tunnel reconnects by itself. While the VPN is
+  connecting or reconnecting, pages wait instead of loading without it (the shield turns red); only Off browses
+  directly. With the VPN on, WebRTC can't show sites your real address, and on macOS site names are looked up
+  inside the tunnel. On macOS the VPN and secure DNS need macOS 14 or later.
 - **Secure DNS.** Sites are looked up over DNS over HTTPS (AdGuard DNS by default, which also drops ad servers;
   Mullvad, Cloudflare, Google and Quad9 are in Settings), so the network's DNS and DNS-based blocks don't apply.
 - **Ad blocker.** EasyList, EasyPrivacy and AdGuard Turkish, refreshed every few days. YouTube's own video ads
@@ -72,9 +76,10 @@ load.
   for the sites you want to support), the VPN and secure DNS.
 - **Bring your data.** On first launch it imports bookmarks, history, cookies (you stay signed in) and passwords
   from Chrome, Edge, Brave, Opera, Vivaldi, Arc, Chromium, Firefox, Zen, LibreWolf, Waterfox, Floorp and Safari,
-  with a checkbox for each. Nothing leaves your computer.
+  with a checkbox for each (passwords start unticked). Nothing leaves your computer.
 - **Passwords** are kept in the system's key store (Keychain, DPAPI, the Linux keyring). Pick a saved login when
-  you click a username or password field; export them again as CSV.
+  you click a username or password field; a login saved for an https site is never offered on a plain http page.
+  Export them again as CSV (on macOS after your Mac password or Touch ID).
 - **Bookmarks.** A bookmarks bar with folders: drag bookmarks to reorder them or drop them on a folder, and drag
   links from a page onto the bar. The star in the address field picks the folder; the Bookmark Manager has the
   folder tree, search and renaming.
@@ -134,14 +139,15 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | Ctrl+F, Ctrl+G, F3, Shift+F3 | Find on page, next, previous |
 | Ctrl+D / Ctrl+Shift+O | Bookmark this page / Bookmark Manager (also ⌥⌘B on macOS) |
 | Ctrl+Shift+B | Show or hide the bookmarks bar |
-| Ctrl+H / Ctrl+J | History / downloads |
+| Ctrl+H / Ctrl+J | History / downloads (⌘Y / ⌘J on macOS) |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 … Ctrl+9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
 | Ctrl+Shift+F | Fill window with video (Esc to leave) |
 | F11 | Real fullscreen |
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+, | Settings |
-| ⌥⌘↑ / ⌥⌘↓, ⌥⌘T (macOS) | More opaque / more transparent, keep on top |
+| Ctrl+Alt+↑ / Ctrl+Alt+↓, Ctrl+Alt+T (⌥⌘↑ / ⌥⌘↓, ⌥⌘T on macOS) | More opaque / more transparent, keep on top |
+| ⌘H, ⌥⌘H, ⌘M (macOS) | Hide, hide others, minimize |
 
 Ctrl-click (⌘-click) a link to open it in a background tab; middle-click a tab to close it. Right-click the tab
 bar for New Tab, Reopen Closed Tab, History, Bookmark Manager, the bookmarks bar, Downloads and Find on Page.

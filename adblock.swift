@@ -64,7 +64,7 @@ enum AdBlock {
 
     static var store: WKContentRuleListStore { WKContentRuleListStore.default() }
     /// Raise when FilterConverter changes what it makes, so lists compiled by an older build are made again.
-    static let converterVersion = 2
+    static let converterVersion = 3
     static var dir: URL {
         let d = supportDir.appendingPathComponent("Filters")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -96,11 +96,15 @@ enum AdBlock {
         updating = true
         status = "Updating…"
         changed()
+        // The lists take the pages' route (through the VPN when it's on); while the VPN is chosen but down there is no
+        // session, and the copies from last time are used rather than download without it.
+        let session = NetworkRoute.session(for: URL(string: sources[0].url)!)
         DispatchQueue.global(qos: .utility).async {
+            defer { session?.finishTasksAndInvalidate() }
             var texts: [(String, String)] = []
             for s in sources {
                 let file = dir.appendingPathComponent(s.id + ".txt")
-                if let u = URL(string: s.url), let d = try? Data(contentsOf: u), let t = String(data: d, encoding: .utf8), t.contains("!") {
+                if let u = URL(string: s.url), let session, let d = fetch(u, session), let t = String(data: d, encoding: .utf8), t.contains("!") {
                     try? d.write(to: file, options: .atomic)
                     texts.append((s.id, t))
                 } else if let t = try? String(contentsOf: file, encoding: .utf8) {
@@ -113,6 +117,17 @@ enum AdBlock {
             }
             DispatchQueue.main.async { compileAll(chunks, downloaded: !texts.isEmpty) }
         }
+    }
+
+    private static func fetch(_ u: URL, _ session: URLSession) -> Data? {
+        var out: Data?
+        let done = DispatchSemaphore(value: 0)
+        session.dataTask(with: URLRequest(url: u, timeoutInterval: 60)) { d, r, _ in
+            if (r as? HTTPURLResponse)?.statusCode == 200 { out = d }
+            done.signal()
+        }.resume()
+        done.wait()
+        return out
     }
 
     private static func compileAll(_ chunks: [(String, [FilterConverter.Rule])], downloaded: Bool) {

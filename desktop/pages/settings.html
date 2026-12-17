@@ -5,9 +5,10 @@
   .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: baseline; }
   .grid > .label { text-align: right; }
   #record.on { outline: 2px solid var(--accent); }
-  .star { cursor: help; }
   .data { display: flex; flex-wrap: wrap; gap: 6px; }
   .data h2 { width: 100%; }
+  .bad { color: #b3261e; font-weight: 600; }
+  @media (prefers-color-scheme: dark) { .bad { color: #ff8a80; } }
 </style></head>
 <body class="brand">
 <!-- Settings. With ?first=1 (first launch) only the panic part is shown. -->
@@ -20,10 +21,11 @@
 <section class="full">
   <h2>General</h2>
   <div class="grid">
-    <span class="label">Lowest opacity:</span>
-    <div><select id="minOpacity"></select>
+    <span class="label" id="minOpacityLabel">Lowest opacity:</span>
+    <div><select id="minOpacity" aria-labelledby="minOpacityLabel"></select>
       <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p>
-      <label id="opaqueSubsRow" title="* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque."><input type="checkbox" id="opaqueSubs"> Keep subtitles<span class="star">*</span> opaque</label></div>
+      <label id="opaqueSubsRow"><input type="checkbox" id="opaqueSubs" aria-describedby="subsNote"> Keep subtitles* opaque</label>
+      <p class="note" id="subsNote">* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque.</p></div>
     <span class="label">Help:</span>
     <div><button id="report">Report a Problem…</button></div>
   </div>
@@ -33,19 +35,19 @@
   <h2>Privacy</h2>
   <label><input type="checkbox" id="adblock"> Block ads, trackers and ad pop-ups</label>
   <p class="note"><span id="adStatus"></span> <button id="updateLists">Update Lists Now</button></p>
-  <p class="note">Ads pay for many of the sites you visit. On sites you want to support, click the shield in the toolbar to turn the
-    ad blocker off for that site only; click it again to block ads there again. Uses the public EasyList, EasyPrivacy and
+  <p class="note">Ads pay for many of the sites you visit. On sites you want to support, click the shield in the toolbar and
+    switch the site off to allow its ads; switch it on again to block them. Uses the public EasyList, EasyPrivacy and
     AdGuard Turkish filter lists, refreshed every few days.</p>
   <p class="note" id="allowed"></p>
   <button id="clearAllowed">Block Everywhere Again</button>
   <div class="grid" style="margin-top: 14px">
-    <span class="label">VPN:</span>
-    <div><select id="vpn"></select>
-      <p class="note" id="vpnStatus"></p>
+    <span class="label" id="vpnLabel">VPN:</span>
+    <div><select id="vpn" aria-labelledby="vpnLabel"></select>
+      <p class="note" id="vpnStatus" role="status"></p> <button id="vpnRetry" hidden>Retry</button>
       <p class="note">Only this browser's traffic goes through the VPN; other apps are not affected. Sites see a Cloudflare
         (or Tor) address instead of yours, and your network can't see which sites you visit.</p></div>
-    <span class="label">Secure DNS:</span>
-    <div><select id="dns"></select>
+    <span class="label" id="dnsLabel">Secure DNS:</span>
+    <div><select id="dns" aria-labelledby="dnsLabel"></select>
       <p class="note">The browser looks up sites through this service over an encrypted connection (DNS over HTTPS) instead of
         your network's DNS. This gets past DNS-based site blocks, and the ad-blocking services stop ads before any connection
         is made. Only this browser is affected.</p></div>
@@ -55,18 +57,19 @@
 <section>
   <h2 class="full">Panic button</h2>
   <div class="grid">
-    <span class="label">Panic shortcut:</span>
-    <div><select id="key"></select> <button id="record">Record…</button>
+    <span class="label" id="keyLabel">Panic shortcut:</span>
+    <div><select id="key" aria-labelledby="keyLabel"></select> <button id="record">Record…</button>
+      <p class="note bad" id="keyFailed" role="alert" hidden></p>
       <p class="note" id="freeNote"></p></div>
     <span class="label">When pressed:</span>
     <div>
       <label><input type="radio" name="action" value="minimize"> <span id="minimizeText">Pause videos, mute sound and minimize</span></label>
       <label><input type="radio" name="action" value="cover"> Pause videos, mute sound and show:</label>
       <div class="indent">
-        <select id="coverKind">
+        <select id="coverKind" aria-label="What to show">
           <option value="google">Google's home page</option><option value="site">A website</option><option value="file">An HTML file</option>
         </select>
-        <input type="text" id="coverSite" placeholder="https://example.com" size="26">
+        <input type="text" id="coverSite" placeholder="https://example.com" size="26" aria-label="Website address">
         <span id="coverFileRow"><span id="coverFile" class="note"></span> <button id="chooseFile">Choose…</button></span>
         <label id="keepRow" title="Keeps the chosen website or file loaded in the background, so when you press the panic shortcut it appears at once, as if it had been open all along, instead of loading from scratch. It may use a few MB more memory.">
           <input type="checkbox" id="keepReady"> Keep ready <span class="note">Opens instantly; may use a few MB more memory.</span></label>
@@ -106,6 +109,7 @@ $('updateLists').onclick = () => call('updateLists');
 $('clearAllowed').onclick = () => call('clearAllowed');
 $('dns').onchange = e => set('dns', e.target.value);
 $('vpn').onchange = e => set('vpn', e.target.value);
+$('vpnRetry').onclick = () => call('vpnRetry');
 $('bookmarks').onclick = () => call('openBookmarkManager');
 $('report').onclick = () => call('openReport');
 $('openImport').onclick = () => call('openImport');
@@ -127,6 +131,9 @@ async function load() {
   if (!$('vpn').options.length) for (const m of s.vpnChoices) $('vpn').add(new Option(m.name, m.id));
   $('vpn').value = s.vpn;
   $('vpnStatus').textContent = s.vpnStatus;
+  $('vpnRetry').hidden = !s.vpnDown;
+  $('keyFailed').hidden = s.panicOK;
+  $('keyFailed').textContent = s.panicOK ? '' : `The system wouldn't take ${label(s.panicShortcut)} (another app may be using it), so it only works while SFW Browser is in front. Pick or record another.`;
   $('minimizeText').textContent = 'Pause videos, mute sound and minimize' + (s.platform === 'win32' ? ' to the taskbar' : '');
   showAction();
 }
@@ -153,8 +160,7 @@ $('coverKind').onchange = async e => {
   if (s.coverKind === 'site') $('coverSite').focus();
 };
 const typedSite = () => { const v = $('coverSite').value.trim(); return v && !v.includes('://') ? 'https://' + v : v; };
-$('coverSite').oninput = () => { s.coverSite = typedSite(); set('coverSite', s.coverSite); };   // saved on every keystroke
-$('coverSite').onchange = () => { $('coverSite').value = typedSite(); };
+$('coverSite').onchange = () => { s.coverSite = typedSite(); $('coverSite').value = s.coverSite; set('coverSite', s.coverSite); };
 $('keepReady').onchange = e => change('keepReady', e.target.checked);
 async function pickFile() { s.coverFile = await call('pickCoverFile'); showAction(); }
 $('chooseFile').onclick = pickFile;

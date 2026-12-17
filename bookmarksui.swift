@@ -37,6 +37,16 @@ enum Favicons {
         } catch (e) {} }
         return null;
         """
+    /// Clear History: removes the saved icons of sites no bookmark points to.
+    static func clearUnused() {
+        let keep = Set(Bookmarks.shared.links.compactMap { host($0.url) })
+        for f in (try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: nil)) ?? []
+        where f.pathExtension == "png" && !keep.contains(f.deletingPathExtension().lastPathComponent) {
+            try? FileManager.default.removeItem(at: f)
+        }
+        cache = cache.filter { keep.contains($0.key) }
+        tried = []
+    }
     /// Saves the icon of a bookmarked page that has none yet.
     static func capture(_ web: WKWebView) {
         guard let u = web.url, u.scheme == "http" || u.scheme == "https", let h = u.host?.lowercased(), !tried.contains(h),
@@ -612,7 +622,7 @@ final class BookmarkEditor: NSViewController, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError() }
 
     override func loadView() {
-        let heading = NSTextField(labelWithString: node.isFolder ? "Edit Folder" : isNew ? "Bookmark Added" : "Edit Bookmark")
+        let heading = NSTextField(labelWithString: node.isFolder ? "Edit folder" : isNew ? "Bookmark added" : "Edit bookmark")
         heading.font = .systemFont(ofSize: 13, weight: .semibold)
         titleField.stringValue = node.title
         urlField.stringValue = node.url ?? ""

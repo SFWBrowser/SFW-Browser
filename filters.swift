@@ -26,6 +26,9 @@ enum FilterConverter {
         var out = Output()
         var generic: [String] = []
         var genericExceptions = Set<String>()
+        var specific: [(domains: [String], sel: String)] = []
+        var excepted: [String: [String]] = [:]       // selector → sites where it isn't applied (site#@#selector)
+        var noGeneric: [String] = [], noHiding: [String] = []   // @@||site^$generichide, $elemhide
         for raw in text.split(whereSeparator: \.isNewline) {
             let line = raw.trimmingCharacters(in: .whitespaces)
             if line.isEmpty || line.hasPrefix("!") || line.hasPrefix("[") { continue }
@@ -41,10 +44,12 @@ enum FilterConverter {
                     if exception { genericExceptions.insert(sel) } else { generic.append(sel) }
                     continue
                 }
-                guard !exception, let cond = domainCondition(domains.split(separator: ",").map(String.init)) else { out.skipped += 1; continue }
-                var trigger: Rule = ["url-filter": ".*"]
-                trigger[cond.key] = cond.value
-                out.blocks.append(["trigger": trigger, "action": ["type": "css-display-none", "selector": sel]])
+                let list = domains.split(separator: ",").map(String.init)
+                guard let cond = domainCondition(list) else { out.skipped += 1; continue }
+                if exception {
+                    guard cond.key == "if-domain" else { out.skipped += 1; continue }   // "everywhere but" exceptions: rare
+                    excepted[sel, default: []] += cond.value
+                } else { specific.append((list, sel)) }
                 continue
             }
 
@@ -61,11 +66,14 @@ enum FilterConverter {
             var trigger: Rule = [:]
             var resourceTypes: [String] = []
             var whole = false
+            var hide: String?
             var ok = true
             for o in options {
                 if o == "third-party" || o == "3p" { trigger["load-type"] = ["third-party"] }
                 else if o == "~third-party" || o == "1p" || o == "first-party" { trigger["load-type"] = ["first-party"] }
                 else if o == "document" || o == "doc" { whole = true }
+                else if exception && ["generichide", "ghide"].contains(o) { hide = hide ?? "generic" }
+                else if exception && ["elemhide", "ehide"].contains(o) { hide = "all" }
                 else if let t = types[o] { if !resourceTypes.contains(t) { resourceTypes.append(t) } }
                 else if o.hasPrefix("domain=") {
                     guard let cond = domainCondition(o.dropFirst(7).split(separator: "|").map(String.init)) else { ok = false; break }
@@ -74,6 +82,13 @@ enum FilterConverter {
                 else if o == "match-case" { trigger["url-filter-is-case-sensitive"] = true }
                 else if ignorableOptions.contains(o) { continue }
                 else { ok = false; break }   // redirect, csp, removeparam, ~script, elemhide, …
+            }
+            if ok, let hide {
+                // No element hiding (generic, or all of it) on that site; its network rules stay.
+                guard resourceTypes.isEmpty, !whole, let host = plainHost(String(s)) else { out.skipped += 1; continue }
+                noGeneric.append("*" + host)
+                if hide == "all" { noHiding.append(host) }
+                continue
             }
             guard ok, let filter = urlFilter(String(s)) else { out.skipped += 1; continue }
             if whole {
@@ -87,11 +102,32 @@ enum FilterConverter {
             let rule: Rule = ["trigger": trigger, "action": ["type": exception ? "ignore-previous-rules" : "block"]]
             if exception { out.exceptions.append(rule) } else { out.blocks.append(rule) }
         }
-        // Generic element hiding, a few hundred selectors to a rule.
+        // Site-specific hiding: "a.com##sel" leaves out the sites excepted for that selector and those with $elemhide;
+        // "~a.com##sel" counts as generic, so it also skips the $generichide sites.
+        let hidden = { (site: String) in noHiding.contains { site == "*" + $0 || site.hasSuffix("." + $0) } }
+        for (list, sel) in specific {
+            guard let cond = domainCondition(list) else { continue }
+            var trigger: Rule = ["url-filter": ".*"]
+            if cond.key == "if-domain" {
+                let sites = cond.value.filter { !(excepted[sel] ?? []).contains($0) && !hidden($0) }
+                if sites.isEmpty { continue }
+                trigger["if-domain"] = sites
+            } else {
+                trigger["unless-domain"] = Array(Set(cond.value + noGeneric + (excepted[sel] ?? []))).sorted()
+            }
+            out.blocks.append(["trigger": trigger, "action": ["type": "css-display-none", "selector": sel]])
+        }
+        // Generic element hiding, a few hundred selectors to a rule; a selector excepted on some sites gets a rule of its own.
+        func hideRule(_ sels: [String], except: [String]) -> Rule {
+            var trigger: Rule = ["url-filter": ".*"]
+            if !except.isEmpty { trigger["unless-domain"] = Array(Set(except)).sorted() }
+            return ["trigger": trigger, "action": ["type": "css-display-none", "selector": sels.joined(separator: ", ")]]
+        }
         let sels = generic.filter { !genericExceptions.contains($0) }
-        for i in stride(from: 0, to: sels.count, by: 250) {
-            out.blocks.append(["trigger": ["url-filter": ".*"],
-                               "action": ["type": "css-display-none", "selector": sels[i..<min(i + 250, sels.count)].joined(separator: ", ")]])
+        for sel in sels where excepted[sel] != nil { out.blocks.append(hideRule([sel], except: noGeneric + excepted[sel]!)) }
+        let plain = sels.filter { excepted[$0] == nil }
+        for i in stride(from: 0, to: plain.count, by: 250) {
+            out.blocks.append(hideRule(Array(plain[i..<min(i + 250, plain.count)]), except: noGeneric))
         }
         return out
     }

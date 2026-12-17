@@ -13,17 +13,21 @@ enum VPNMode: String, CaseIterable {
         switch self {
         case .warp: return "Cloudflare WARP: free, unlimited, no account"
         case .tor: return "Tor: free, most private, slower"
-        case .off: return "Off (secure DNS only)"
+        case .off: return "Off: no VPN"
         }
     }
 }
 
 final class VPN {
     static let shared = VPN()
+    /// The running tunnel and its SOCKS port: set and cleared on the main thread only.
     private var process: Process?
     private(set) var socksPort: UInt16 = 0
     private(set) var status = "Off"
-    private var stopping = false
+    /// Each start gets a number; a start that a newer one has replaced drops its result and ends only its own helper.
+    private var generation = 0
+    private let lock = NSLock()
+    private func isCurrent(_ g: Int) -> Bool { lock.lock(); defer { lock.unlock() }; return g == generation }
 
     var mode: VPNMode {
         get { VPNMode(rawValue: defaults.string(forKey: "vpn") ?? "") ?? .warp }
@@ -34,20 +38,36 @@ final class VPN {
     static let torBinary = ProcessInfo.processInfo.environment["SFWB_TOR"].map(URL.init(fileURLWithPath:)) ?? Bundle.main.url(forAuxiliaryExecutable: "tor")
     static let binary = ProcessInfo.processInfo.environment["SFWB_WIREPROXY"].map(URL.init(fileURLWithPath:)) ?? Bundle.main.url(forAuxiliaryExecutable: "wireproxy")
     private var dir: URL { supportDir }
+    static let held = "Pages wait until it's connected; choose Off to browse without the VPN."
 
-    /// Starts the tunnel for the chosen mode, then points the browser at it (or back at secure DNS).
+    /// Starts the tunnel for the chosen mode, then points the browser at it (or back at secure DNS when the mode is Off).
+    /// While the mode isn't Off and the tunnel isn't up, pages are held: they fail rather than go out directly.
     func restart(_ ready: @escaping () -> Void) {
+        lock.lock(); generation += 1; let gen = generation; lock.unlock()
         stop()
         let mode = self.mode
+        guard NetworkRoute.supported else { status = mode == .off ? "Off" : NetworkRoute.needs; changed(); return ready() }
         guard mode != .off else { status = "Off"; NetworkRoute.apply(); changed(); return ready() }
-        status = mode == .tor ? "Connecting to Tor (can take up to a minute)…" : "Connecting…"
+        status = (mode == .tor ? "Connecting to Tor (can take up to a minute)… " : "Connecting… ") + VPN.held
+        NetworkRoute.apply()
         changed()
         DispatchQueue.global(qos: .userInitiated).async {
-            let result = Result { mode == .tor ? try self.startTor() : try self.startWARP() }
+            let result = Result { mode == .tor ? try self.startTor(gen) : try self.startWARP(gen) }
             DispatchQueue.main.async {
+                guard gen == self.generation else {
+                    // Replaced by a newer start: that one owns the state now.
+                    if case .success(let t) = result { t.process.terminate() }
+                    return ready()
+                }
                 switch result {
-                case .success: self.status = mode == .tor ? "Connected through Tor" : "Connected through Cloudflare WARP"
-                case .failure(let e): self.status = "Not connected: \(e.localizedDescription) Using secure DNS instead."; self.stop()
+                case .success(let t):
+                    self.process = t.process
+                    self.socksPort = t.port
+                    if let info = t.info { self.watch(t.process, info: info) }
+                    self.status = mode == .tor ? "Connected through Tor" : "Connected through Cloudflare WARP"
+                case .failure(let e):
+                    self.status = "Not connected: \(e.localizedDescription) \(VPN.held) Trying again shortly."
+                    self.retry(gen)
                 }
                 NetworkRoute.apply()
                 self.changed()
@@ -56,15 +76,24 @@ final class VPN {
         }
     }
 
+    /// Tries again after a while, unless the mode or the tunnel changed meanwhile.
+    private func retry(_ gen: Int, after s: Double = 15) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + s) {
+            if gen == self.generation && self.mode != .off && self.process == nil { self.restart {} }
+        }
+    }
+
     func stop() {
-        stopping = true
-        process?.terminate()
-        process = nil
+        let p = process
+        process = nil   // first, so its end isn't taken for a dropped tunnel
         socksPort = 0
-        stopping = false
+        p?.terminate()
     }
 
     private func changed() { NotificationCenter.default.post(name: .sfwbVPN, object: nil) }
+
+    /// A started helper: its process, SOCKS port, and (WARP) the address of its health check.
+    struct Tunnel { let process: Process; let port: UInt16; var info: UInt16? }
 
     // MARK: WARP
 
@@ -75,29 +104,29 @@ final class VPN {
     static let warpPorts = [2408, 500, 1701, 4500, 854]
     static let warpHosts = ["162.159.192.1", "162.159.193.1", "188.114.97.1"]
 
-    private func startWARP() throws {
+    private func startWARP(_ gen: Int) throws -> Tunnel {
         guard let bin = VPN.binary, FileManager.default.isExecutableFile(atPath: bin.path) else { throw VPNError("the VPN component is missing.") }
         var account = try warpAccount()
         let host = account.endpoint.split(separator: ":").first.map(String.init) ?? "162.159.192.1"
         var tries = [account.endpoint]
         for e in VPN.warpPorts.map({ "\(host):\($0)" }) + VPN.warpHosts.map({ "\($0):2408" }) where !tries.contains(e) { tries.append(e) }
         for endpoint in tries {
-            guard let port = try tryWARP(bin, account, endpoint) else { continue }
+            guard isCurrent(gen) else { throw VPNError("replaced.") }
+            guard let t = try tryWARP(bin, account, endpoint, gen) else { continue }
             if endpoint != account.endpoint {
                 account.endpoint = endpoint
                 let file = dir.appendingPathComponent("warp.json")
                 try? JSONEncoder().encode(account).write(to: file, options: .atomic)
                 try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
             }
-            socksPort = port
-            return
+            return t
         }
         throw VPNError("Cloudflare WARP didn't answer (this network may block it).")
     }
 
     /// One endpoint: ready once a ping to 1.1.1.1 comes back through the tunnel (wireproxy's /readyz with CheckAlive;
-    /// without CheckAlive it always says ready). Returns the SOCKS port, or nil after 4 seconds.
-    private func tryWARP(_ bin: URL, _ account: Account, _ endpoint: String) throws -> UInt16? {
+    /// without CheckAlive it always says ready). Returns the tunnel, or nil after 4 seconds.
+    private func tryWARP(_ bin: URL, _ account: Account, _ endpoint: String, _ gen: Int) throws -> Tunnel? {
         let port = try VPN.freePort(), info = try VPN.freePort()
         let dns = DNSChoice.current.addresses.first ?? "1.1.1.1"
         let conf = """
@@ -119,34 +148,33 @@ final class VPN {
         [Socks5]
         BindAddress = 127.0.0.1:\(port)
         """
-        let file = dir.appendingPathComponent("warp.conf")
+        // Each start its own file, so a replaced start still being set up can't overwrite the newer one's.
+        let file = dir.appendingPathComponent("warp-\(gen).conf")
         try conf.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        defer { try? FileManager.default.removeItem(at: file) }   // wireproxy has read it once ready, or has stopped
 
         let p = try launch(bin, ["-s", "-c", file.path, "-i", "127.0.0.1:\(info)"])
         let deadline = Date().addingTimeInterval(4)
-        while Date() < deadline {
+        while Date() < deadline && isCurrent(gen) {
             if !p.isRunning { throw VPNError("the tunnel stopped.") }
-            if VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200 { watch(p, info: info); return port }
+            if VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200 { return Tunnel(process: p, port: port, info: info) }
             Thread.sleep(forTimeInterval: 0.25)
         }
-        if process === p { process = nil }   // so its end isn't taken for a dropped tunnel
         p.terminate()
         return nil
     }
 
     /// While connected: when pings through the tunnel stop for about 30 seconds, connect again.
     private func watch(_ p: Process, info: UInt16) {
-        DispatchQueue.main.async {
-            var misses = 0
-            Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { t in
-                guard self.process === p else { return t.invalidate() }
-                DispatchQueue.global().async {
-                    let ok = VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200
-                    DispatchQueue.main.async {
-                        misses = ok ? 0 : misses + 1
-                        if misses >= 3, self.process === p { t.invalidate(); self.status = "Reconnecting…"; self.changed(); self.restart {} }
-                    }
+        var misses = 0
+        Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { t in
+            guard self.process === p else { return t.invalidate() }
+            DispatchQueue.global().async {
+                let ok = VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200
+                DispatchQueue.main.async {
+                    misses = ok ? 0 : misses + 1
+                    if misses >= 3, self.process === p { t.invalidate(); self.restart {}; self.status = "Reconnecting… " + VPN.held; self.changed() }
                 }
             }
         }
@@ -154,26 +182,30 @@ final class VPN {
 
     // MARK: Tor
 
-    private func startTor() throws {
+    private func startTor(_ gen: Int) throws -> Tunnel {
         guard let bin = VPN.torBinary, FileManager.default.isExecutableFile(atPath: bin.path) else { throw VPNError("the Tor component is missing.") }
         let port = try VPN.freePort()
         let data = dir.appendingPathComponent("Tor")
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
-        let log = dir.appendingPathComponent("tor.log")
+        let log = dir.appendingPathComponent("tor-\(gen).log")
         try? FileManager.default.removeItem(at: log)
         let p = try launch(bin, ["--SocksPort", "127.0.0.1:\(port)", "--DataDirectory", data.path, "--ClientOnly", "1",
                                  "--Log", "notice file \(log.path)", "--AvoidDiskWrites", "1"])
+        defer { try? FileManager.default.removeItem(at: log) }
         // Ready when Tor reports "Bootstrapped 100%"; the first start builds its circuits, so allow a minute.
         let deadline = Date().addingTimeInterval(60)
         while Date() < deadline {
+            guard isCurrent(gen) else { p.terminate(); throw VPNError("replaced.") }
             if !p.isRunning { throw VPNError("Tor stopped.") }
-            if let t = try? String(contentsOf: log, encoding: .utf8), t.contains("Bootstrapped 100%") { socksPort = port; return }
+            if let t = try? String(contentsOf: log, encoding: .utf8), t.contains("Bootstrapped 100%") { return Tunnel(process: p, port: port) }
             Thread.sleep(forTimeInterval: 0.5)
         }
+        p.terminate()
         throw VPNError("Tor couldn't connect (it may be blocked on this network).")
     }
 
     /// Starts a helper through a small shell watchdog, so it ends with the app even if the app is killed.
+    /// Runs on the starting thread and changes no state; the main thread takes the process once it's ready.
     private func launch(_ bin: URL, _ args: [String]) throws -> Process {
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/sh")
@@ -184,18 +216,18 @@ final class VPN {
         p.standardError = FileHandle.nullDevice
         p.terminationHandler = { [weak self] _ in
             DispatchQueue.main.async {
-                guard let self, !self.stopping, self.process === p else { return }
-                // The tunnel died on its own: say so, fall back to secure DNS, and try again shortly.
+                guard let self, self.process === p else { return }
+                // The tunnel died on its own: hold the pages, say so, and try again shortly.
                 self.process = nil
                 self.socksPort = 0
-                self.status = "Reconnecting…"
+                self.status = "Reconnecting… " + VPN.held
                 NetworkRoute.apply()
                 self.changed()
-                DispatchQueue.main.asyncAfter(deadline: .now() + 3) { if self.mode != .off && self.process == nil { self.restart {} } }
+                let gen = self.generation
+                self.retry(gen, after: 3)
             }
         }
         try p.run()
-        process = p
         return p
     }
 
@@ -278,46 +310,113 @@ struct VPNError: LocalizedError {
     init(_ s: String) { errorDescription = s }
 }
 
-/// Where the browser's traffic goes: through the VPN when it's up, else through the secure-DNS proxy, else straight out.
+/// Where the browser's traffic goes: through the VPN when it's up; nowhere while the VPN is chosen but not up (pages
+/// fail rather than leave without it); with the VPN Off, through the secure-DNS proxy, else straight out.
 enum NetworkRoute {
+    static let needs = "Needs macOS 14 or later"
+    /// WebKit and URLSession take a proxy from macOS 14; below it the VPN and secure DNS can't be used at all.
+    static var supported: Bool { if #available(macOS 14, *) { return true } else { return false } }
+    /// The VPN is chosen but not connected (starting, failed, dropped, reconnecting): the browser's traffic is held.
+    static var held: Bool { supported && VPN.shared.mode != .off && !VPN.shared.running }
+    /// This Mac's own servers and the local network stay direct.
+    static let local = ["localhost", "127.0.0.1", "::1", "local", "lan", "home.arpa"]
+
+    /// A local port that refuses every connection: bound but never listening, and kept for the app's life so no other
+    /// program can take it.
+    static let deadPort: UInt16 = {
+        let s = socket(AF_INET, SOCK_STREAM, 0)
+        var a = sockaddr_in()
+        a.sin_family = sa_family_t(AF_INET)
+        a.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var len = socklen_t(MemoryLayout<sockaddr_in>.size)
+        _ = withUnsafeMutablePointer(to: &a) { p in p.withMemoryRebound(to: sockaddr.self, capacity: 1) { bind(s, $0, len) == 0 && getsockname(s, $0, &len) == 0 } }
+        return UInt16(bigEndian: a.sin_port) == 0 ? 9 : UInt16(bigEndian: a.sin_port)   // 9 (discard): nothing listens there either
+    }()
+
     static func apply() {
         guard #available(macOS 14, *) else { return }
-        let store = WKWebsiteDataStore.default()
-        var c: ProxyConfiguration
-        // Secure DNS on: the DNS proxy looks names up (blocked ones fail at once) and hands connections to the VPN when it's up.
+        // Secure DNS on: the DNS proxy looks names up (blocked ones fail at once); with the VPN up it hands each
+        // connection to the tunnel by name instead, and the tunnel's own DNS (WARP: the chosen service; Tor: its exit) answers.
         DNSProxy.shared.upstreamSOCKS = VPN.shared.running ? VPN.shared.socksPort : 0
-        DNSProxy.shared.upstreamByName = VPN.shared.mode == .tor   // Tor looks names up at the exit, and reaches .onion sites
-        if DNSProxy.shared.port != 0 {
-            c = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: DNSProxy.shared.port)!))
-        } else if VPN.shared.running {
-            c = ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: VPN.shared.socksPort)!))
-        } else {
-            store.proxyConfigurations = []
-            return
-        }
-        // This Mac's own servers and the local network stay direct.
-        c.excludedDomains = ["localhost", "127.0.0.1", "::1", "local", "lan", "home.arpa"]
-        store.proxyConfigurations = [c]
+        WKWebsiteDataStore.default().proxyConfigurations = proxy().map { [$0] } ?? []
+    }
+
+    @available(macOS 14, *)
+    static func proxy() -> ProxyConfiguration? {
+        var c: ProxyConfiguration
+        if held { c = socks(deadPort) }
+        else if DNSProxy.shared.port != 0 { c = connect(DNSProxy.shared.port) }
+        else if VPN.shared.running { c = socks(VPN.shared.socksPort) }
+        else { return nil }
+        c.excludedDomains = local
+        return c
+    }
+    @available(macOS 14, *)
+    static func socks(_ port: UInt16) -> ProxyConfiguration { ProxyConfiguration(socksv5Proxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)) }
+    @available(macOS 14, *)
+    static func connect(_ port: UInt16) -> ProxyConfiguration { ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)) }
+
+    /// A session for the browser's own requests to `url` (filter lists, problem reports), on the pages' route: through the
+    /// VPN when it's up, and nil while it's chosen but down, so the request is held rather than sent without it.
+    static func session(for url: URL, _ c: URLSessionConfiguration = .ephemeral) -> URLSession? {
+        let isLocal = local.contains { url.host == $0 || url.host?.hasSuffix("." + $0) == true }
+        if held && !isLocal { return nil }
+        if #available(macOS 14, *), let p = proxy() { c.proxyConfigurations = [p] }
+        return URLSession(configuration: c)
     }
 }
 
 /// WebRTC sends UDP straight out, around the proxy, and its STUN answer shows sites the real address. With the VPN on,
-/// pages get no STUN or TURN servers: only local (mDNS-hidden) candidates are left.
-/// ponytail: a page script, so a frame created without a document (about:blank) could reach the original; a WebKit
-/// setting that turns UDP off would close that, if WebKit ever offers one publicly.
+/// every peer connection gets no STUN or TURN servers and may use relayed candidates only: with no relay that means no
+/// candidates at all, so nothing leaves outside the tunnel. A plain function stands in for the constructor (a subclass
+/// would leave the original one step up its prototype chain), and the prototype's own setConfiguration is replaced.
+/// ponytail: a page script; a WebKit setting that turns WebRTC's UDP off would be stronger, if WebKit ever offers one publicly.
 enum WebRTCGuard {
     static let source = """
     (() => {
-      const P = window.RTCPeerConnection;
-      if (!P) return;
-      const strip = c => Object.assign({}, c, { iceServers: [] });
-      class RTCPeerConnection extends P {
-        constructor(c, ...rest) { super(strip(c), ...rest); }
-        setConfiguration(c) { return super.setConfiguration(strip(c)); }
-      }
-      for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
-        if (name in window) Object.defineProperty(window, name, { value: RTCPeerConnection, writable: false, configurable: false });
-      }
+      const guard = w => {
+        let P;
+        try { P = w.RTCPeerConnection; } catch (e) { return; }   // a cross-origin frame guards itself
+        if (!P || P.__sfwbGuarded) return;
+        const strip = c => Object.assign({}, c, { iceServers: [], iceTransportPolicy: 'relay' });
+        const proto = P.prototype, set = proto.setConfiguration;
+        const RTCPeerConnection = function RTCPeerConnection(c, ...rest) {
+          if (!new.target) throw new TypeError("Failed to construct 'RTCPeerConnection': Please use the 'new' operator.");
+          return Reflect.construct(P, [strip(c), ...rest], new.target === RTCPeerConnection ? P : new.target);
+        };
+        const lock = (o, k, value) => Object.defineProperty(o, k, { value, writable: false, configurable: false });
+        Object.setPrototypeOf(RTCPeerConnection, Object.getPrototypeOf(P));
+        for (const k of Object.getOwnPropertyNames(P)) {
+          if (!['length', 'name', 'prototype', 'caller', 'arguments'].includes(k)) Object.defineProperty(RTCPeerConnection, k, Object.getOwnPropertyDescriptor(P, k));
+        }
+        lock(RTCPeerConnection, 'prototype', proto);
+        lock(RTCPeerConnection, '__sfwbGuarded', true);
+        lock(proto, 'constructor', RTCPeerConnection);
+        lock(proto, 'setConfiguration', function setConfiguration(c) { return set.call(this, strip(c)); });
+        for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
+          if (name in w) Object.defineProperty(w, name, { value: RTCPeerConnection, writable: false, configurable: false });
+        }
+      };
+      guard(window);
+      // A frame that will load a document of its own (src, srcdoc) first holds an empty one that gets no user scripts.
+      // The page can reach it as soon as it's inserted, so every way of inserting guards the new frames at once.
+      const each = () => { for (let i = 0; i < window.length; i++) guard(window[i]); };
+      const hook = (o, k) => {
+        const d = o && Object.getOwnPropertyDescriptor(o, k);
+        if (!d) return;
+        const run = f => function (...a) { try { return f.apply(this, a); } finally { each(); } };
+        Object.defineProperty(o, k, d.set ? { ...d, set: run(d.set) } : { ...d, value: run(d.value) });
+      };
+      for (const k of ['appendChild', 'insertBefore', 'replaceChild']) hook(Node.prototype, k);
+      for (const k of ['append', 'prepend', 'after', 'before', 'replaceWith', 'replaceChildren', 'insertAdjacentElement',
+                       'insertAdjacentHTML', 'innerHTML', 'outerHTML', 'setHTMLUnsafe']) hook(Element.prototype, k);
+      for (const k of ['append', 'prepend', 'replaceChildren', 'write', 'writeln']) hook(Document.prototype, k);
+      for (const k of ['append', 'prepend', 'replaceChildren']) hook(DocumentFragment.prototype, k);
+      for (const k of ['innerHTML', 'setHTMLUnsafe']) hook(window.ShadowRoot && ShadowRoot.prototype, k);
+      hook(Range.prototype, 'insertNode');
+      const frame = HTMLIFrameElement.prototype, d = Object.getOwnPropertyDescriptor(frame, 'contentWindow');
+      Object.defineProperty(frame, 'contentWindow', { ...d, get() { const w = d.get.call(this); guard(w); return w; } });
+      new MutationObserver(each).observe(document, { childList: true, subtree: true });
     })();
     """
     /// Adds or removes the guard to match the VPN setting; for pages loaded from now on.

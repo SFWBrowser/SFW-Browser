@@ -14,7 +14,8 @@ class H(http.server.BaseHTTPRequestHandler):
         except Exception: good = False
         status, reply = {"/ok": (200, {"ok": True}) if good else (400, {"ok": False, "error": "invalid"}),
                          "/mail": (503, {"ok": False, "error": "mail-not-configured"}),
-                         "/busy": (429, {"ok": False, "error": "rate-limited"})}.get(self.path, (404, {"ok": False}))
+                         "/busy": (429, {"ok": False, "error": "rate-limited"}),
+                         "/full": (429, {"ok": False, "error": "busy"})}.get(self.path, (404, {"ok": False}))
         self.send_response(status); self.send_header("Content-Type", "application/json"); self.end_headers()
         self.wfile.write(json.dumps(reply).encode())
     def log_message(self, *a): pass
@@ -24,6 +25,6 @@ s.serve_forever()
 PY
 python3 "$T/stub.py" "$T/port" & STUB=$!
 cp report-test.swift "$T/main.swift"
-swiftc ../brand.swift ../report.swift "$T/main.swift" -o "$T/report-test"
+swiftc ../brand.swift ../report.swift ../vpn.swift ../dns.swift "$T/main.swift" -o "$T/report-test"
 while [ ! -s "$T/port" ]; do sleep 0.1; done
 "$T/report-test" "http://127.0.0.1:$(cat "$T/port")"

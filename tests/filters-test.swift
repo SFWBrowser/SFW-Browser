@@ -51,6 +51,29 @@ if args.isEmpty {
     let ping = FilterConverter.convert("*$ping,third-party").blocks.first?["trigger"] as? [String: Any]
     check(ping?["resource-type"] as? [String] == ["ping"], "$ping stays ping, not raw (raw would block all XHR)")
     check(compile(o.blocks + o.exceptions) == nil, "WebKit compiles the sample")
+
+    // Hiding exceptions: site#@#selector, $generichide and $elemhide.
+    let h = FilterConverter.convert("""
+    ##.banner
+    ##.box
+    shop.test#@#.banner
+    a.test,b.test,c.test##.promo
+    b.test#@#.promo
+    ~d.test##.wide
+    @@||nohide.test^$generichide
+    @@||plain.test^$elemhide
+    plain.test##.local
+    ||ads.test^
+    """)
+    func rule(_ sel: String) -> [String: Any]? { h.blocks.first { ($0["action"] as? [String: Any])?["selector"] as? String == sel }?["trigger"] as? [String: Any] }
+    check(rule(".banner")?["unless-domain"] as? [String] == ["*nohide.test", "*plain.test", "*shop.test"], "site#@#sel: the generic rule skips that site: \(rule(".banner") ?? [:])")
+    check(rule(".box")?["unless-domain"] as? [String] == ["*nohide.test", "*plain.test"], "$generichide and $elemhide sites skip generic hiding: \(rule(".box") ?? [:])")
+    check(rule(".promo")?["if-domain"] as? [String] == ["*a.test", "*c.test"], "site#@#sel leaves that site out of a site rule: \(rule(".promo") ?? [:])")
+    check(rule(".wide")?["unless-domain"] as? [String] == ["*d.test", "*nohide.test", "*plain.test"], "~site##sel counts as generic: \(rule(".wide") ?? [:])")
+    check(rule(".local") == nil, "$elemhide drops the site's own hiding rules")
+    check(h.blocks.contains { ($0["trigger"] as? [String: Any])?["url-filter"] as? String == FilterConverter.urlFilter("||ads.test^") }, "network rules stay")
+    check(h.exceptions.isEmpty && h.skipped == 0, "no ignore-previous-rules (it would unblock the site's ads too): \(h.exceptions.count), skipped \(h.skipped)")
+    check(compile(h.blocks + h.exceptions) == nil, "WebKit compiles the hiding exceptions")
 } else {
     for path in args {
         let text = try! String(contentsOfFile: path, encoding: .utf8)

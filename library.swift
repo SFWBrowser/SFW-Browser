@@ -2,6 +2,7 @@
 import Cocoa
 import WebKit
 import Security
+import LocalAuthentication
 
 // MARK: address bar completion
 
@@ -49,10 +50,14 @@ enum Passwords {
         if h.hasPrefix("www.") { h.removeFirst(4) }
         return h
     }
-    private static func base(_ host: String, _ account: String? = nil) -> [String: Any] {
+    /// Saved logins carry their site's scheme. A plain-http page is offered only logins saved for http: one saved for
+    /// https never goes to a page anyone on the network can read and change. (Logins saved before this have no scheme
+    /// and count as https.)
+    private static func base(_ host: String, _ account: String? = nil, http: Bool = false) -> [String: Any] {
         var q: [String: Any] = [kSecClass as String: kSecClassInternetPassword, kSecAttrServer as String: host,
                                 kSecAttrCreator as String: creator]
         if let account { q[kSecAttrAccount as String] = account }
+        if http { q[kSecAttrProtocol as String] = kSecAttrProtocolHTTP }
         return q
     }
 
@@ -61,25 +66,26 @@ enum Passwords {
         let h = host(l.url)
         guard !h.isEmpty else { return false }
         let data = Data(l.password.utf8)
+        let proto = URL(string: l.url)?.scheme?.lowercased() == "http" ? kSecAttrProtocolHTTP : kSecAttrProtocolHTTPS
+        // The site's login for this account, whatever scheme it had, takes the new password and scheme; else a new one.
+        let s = SecItemUpdate(base(h, l.username) as CFDictionary, [kSecValueData as String: data, kSecAttrProtocol as String: proto] as CFDictionary)
+        guard s == errSecItemNotFound else { return s == errSecSuccess }
         var add = base(h, l.username)
+        add[kSecAttrProtocol as String] = proto
         add[kSecValueData as String] = data
         add[kSecAttrLabel as String] = "\(h) (\(appName))"
-        var s = SecItemAdd(add as CFDictionary, nil)
-        if s == errSecDuplicateItem {
-            s = SecItemUpdate(base(h, l.username) as CFDictionary, [kSecValueData as String: data] as CFDictionary)
-        }
-        return s == errSecSuccess
+        return SecItemAdd(add as CFDictionary, nil) == errSecSuccess
     }
-    static func accounts(host h: String) -> [String] {
-        var q = base(h)
+    static func accounts(host h: String, http: Bool) -> [String] {
+        var q = base(h, http: http)
         q[kSecReturnAttributes as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitAll
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
         return items.compactMap { $0[kSecAttrAccount as String] as? String }.sorted()
     }
-    static func password(host h: String, account: String) -> String? {
-        var q = base(h, account)
+    static func password(host h: String, account: String, http: Bool = false) -> String? {
+        var q = base(h, account, http: http)
         q[kSecReturnData as String] = true
         q[kSecMatchLimit as String] = kSecMatchLimitOne
         var out: CFTypeRef?
@@ -92,9 +98,10 @@ enum Passwords {
         var out: CFTypeRef?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let items = out as? [[String: Any]] else { return [] }
         return items.compactMap { i in
-            guard let h = i[kSecAttrServer as String] as? String, let a = i[kSecAttrAccount as String] as? String,
-                  let p = password(host: h, account: a) else { return nil }
-            return ImportedLogin(url: "https://\(h)/", username: a, password: p)
+            guard let h = i[kSecAttrServer as String] as? String, let a = i[kSecAttrAccount as String] as? String else { return nil }
+            let http = (i[kSecAttrProtocol as String] as? String) == (kSecAttrProtocolHTTP as String)
+            guard let p = password(host: h, account: a, http: http) else { return nil }
+            return ImportedLogin(url: "\(http ? "http" : "https")://\(h)/", username: a, password: p)
         }.sorted { ($0.url, $0.username) < ($1.url, $1.username) }
     }
 }
@@ -114,11 +121,11 @@ final class LoginAutofill: NSObject, WKScriptMessageHandlerWithReply {
                                replyHandler: @escaping (Any?, String?) -> Void) {
         let o = m.frameInfo.securityOrigin
         guard o.protocol == "https" || o.protocol == "http", let body = m.body as? [String: Any] else { return replyHandler(nil, "refused") }
-        let host = Passwords.host(o.host)
+        let host = Passwords.host(o.host), http = o.protocol == "http"
         if body["accounts"] != nil {
-            replyHandler(Passwords.accounts(host: host), nil)
+            replyHandler(Passwords.accounts(host: host, http: http), nil)
         } else if let a = body["fill"] as? String {
-            replyHandler(Passwords.password(host: host, account: a), nil)
+            replyHandler(Passwords.password(host: host, account: a, http: http), nil)
         } else {
             replyHandler(nil, "unknown")
         }
@@ -129,6 +136,8 @@ final class LoginAutofill: NSObject, WKScriptMessageHandlerWithReply {
 
 final class ImportView: NSView {
     let sources = BrowserSource.discover()
+    /// On first launch passwords start unticked: bringing them in should be a choice, not a default.
+    var firstLaunch = false
     let browserPopup = NSPopUpButton()
     var boxes: [DataKind: NSButton] = [:]
     let note = NSTextField(wrappingLabelWithString: "")
@@ -181,7 +190,7 @@ final class ImportView: NSView {
         for k in DataKind.allCases {
             let why = s.unsupported(k)
             boxes[k]!.isEnabled = why == nil
-            boxes[k]!.state = why == nil ? .on : .off
+            boxes[k]!.state = why == nil && !(firstLaunch && k == .passwords) ? .on : .off
             if let why, !reasons.contains(why) { reasons.append(why) }
         }
         if case .chromium(let service) = s.engine {
@@ -202,6 +211,8 @@ enum Importer {
     /// Shows the import window. On first launch "Not now" replaces Cancel.
     static func run(firstLaunch: Bool) {
         let v = ImportView()
+        v.firstLaunch = firstLaunch
+        v.refresh()
         let alert = NSAlert()
         alert.messageText = firstLaunch ? "Bring your data from another browser?" : "Import from another browser"
         alert.informativeText = "Bookmarks, history, cookies (so you stay signed in) and passwords. Nothing leaves this Mac."
@@ -230,6 +241,14 @@ enum Importer {
         busy.accessoryView = box
         func update(_ text: String, _ f: Double) {
             DispatchQueue.main.async { label.stringValue = text; bar.doubleValue = f }
+        }
+        // Ends only the progress dialog's own modal session, never another dialog's. The summary follows once it has
+        // closed; if Hide closed it earlier, the summary shows on its own.
+        var summary: NSAlert?, waiting = true
+        func finish(_ a: NSAlert) {
+            if NSApp.modalWindow === busy.window { summary = a; NSApp.abortModal() }
+            else if waiting { DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { finish(a) } }   // another dialog is on top of it
+            else { a.runModal() }
         }
         DispatchQueue.global(qos: .userInitiated).async {
             let data = source.read(kinds) { t, f in update(t, f * 0.5) }
@@ -263,17 +282,18 @@ enum Importer {
                 }
                 group.notify(queue: .main) {
                     update("Done", 1)
-                    NSApp.abortModal()
                     let a = NSAlert()
                     a.messageText = "Imported from \(source.name)"
                     a.informativeText = "Brought in " + done.joined(separator: ", ") + "."
                         + (data.problems.isEmpty ? "" : "\n\nCouldn't read:\n" + data.problems.joined(separator: "\n"))
                         + (kinds.contains(.cookies) ? "\n\nReload open pages to use the imported sign-ins." : "")
-                    a.runModal()
+                    finish(a)
                 }
             }
         }
         busy.runModal()
+        waiting = false
+        summary?.runModal()
     }
 
     static func importCSV() {
@@ -290,7 +310,20 @@ enum Importer {
         a.runModal()
     }
 
+    /// Asks for the Mac's password (or Touch ID) first: the file holds every password unencrypted.
     static func exportCSV() {
+        let auth = LAContext()
+        var error: NSError?
+        guard auth.canEvaluatePolicy(.deviceOwnerAuthentication, error: &error) else {
+            let a = NSAlert(); a.messageText = "Passwords can't be exported"
+            a.informativeText = "This Mac has no login password to confirm it's you."
+            a.runModal(); return
+        }
+        auth.evaluatePolicy(.deviceOwnerAuthentication, localizedReason: "export your saved passwords to an unencrypted file") { ok, _ in
+            if ok { DispatchQueue.main.async { writeCSV() } }
+        }
+    }
+    private static func writeCSV() {
         let logins = Passwords.all()
         guard !logins.isEmpty else {
             let a = NSAlert(); a.messageText = "No saved passwords to export"; a.runModal(); return

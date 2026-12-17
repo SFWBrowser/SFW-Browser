@@ -119,6 +119,8 @@
     return best;
   }
 
+  // When this frame last asked the frames below to toggle: their answer may fill without a click of their own.
+  let asked = 0;
   // the browser's own toggle: fill the biggest video here, or ask the frames below to.
   window.__sfwbToggle = () => {
     if (filled) { unfill(); return; }
@@ -131,18 +133,26 @@
       fill(playerBox(v));
       return;
     }
+    asked = Date.now();
     for (const f of document.querySelectorAll('iframe')) f.contentWindow?.postMessage({ __sfwb: 'toggle' }, '*');
   };
 
-  // A frame below filled itself: fill the <iframe> that holds it here, and pass it up.
+  // A frame below filled itself: fill the <iframe> that holds it here, and pass it up. Only after a click or key press
+  // (a click in a frame activates every frame above it too), or right after this frame asked for the toggle: an ad
+  // frame can't take over the window on its own. Toggle and exit come only from the frame above.
+  const gesture = () => navigator.userActivation ? navigator.userActivation.isActive : true;
   window.addEventListener('message', (e) => {
     const m = e.data;
     if (!m || typeof m !== 'object' || !m.__sfwb) return;
-    if (m.__sfwb === 'toggle') { window.__sfwbToggle(); return; }
-    if (m.__sfwb === 'exit') { unfill(); return; }
+    if (m.__sfwb === 'toggle' || m.__sfwb === 'exit') {
+      if (e.source !== window.parent || window.parent === window) return;
+      if (m.__sfwb === 'toggle') window.__sfwbToggle(); else unfill();
+      return;
+    }
     if (m.__sfwb !== 'fill') return;
     const frame = [...document.querySelectorAll('iframe')].find(f => f.contentWindow === e.source);
     if (!frame) return;
+    if (m.on && !gesture() && Date.now() - asked > 3000) return;
     if (m.on) fill(frame); else if (filled === frame) unfill();
   });
 

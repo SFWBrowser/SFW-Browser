@@ -24,8 +24,18 @@ const BAR_HEIGHT = 62, BOOKMARKS_HEIGHT = 27, REVEAL_ZONE = 6;
 const BLANK = 'data:text/html,<body style="background:%23000">';
 // Linux: under Wayland a window can't read the pointer, move itself or stay on top; XWayland can.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
+// No media session: the system's media controls (the Windows media flyout, MPRIS on Linux) would show the playing
+// video's title and artwork, and keep showing them after panic.
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService');
 // WebRTC would otherwise send UDP around the VPN and show sites the real address.
 app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
+// Sites get no camera, microphone, location, notifications, clipboard reading and so on, and no prompts for them; only
+// fullscreen and clipboard writes. Links to other apps (zoommtg:, ms-settings: and the like) don't open, mailto: does.
+function guardPermissions(s) {
+  s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details)));
+  s.setPermissionCheckHandler((_wc, permission) => lib.permissionAllowed(permission));
+}
+app.on('session-created', guardPermissions);
 const script = name => fs.readFileSync(path.join(__dirname, 'inject', name), 'utf8');
 const SCRIPTS = { fill: script('fill.js'), login: script('login.js'), adskip: script('adskip.js'), subs: script('subs.js') };
 const SCRIPT_WORLD = 1001;   // preload.js runs login.js, adskip.js and subs.js in this world
@@ -34,7 +44,13 @@ const SCRIPT_WORLD = 1001;   // preload.js runs login.js, adskip.js and subs.js 
 
 const file = name => path.join(app.getPath('userData'), name);
 function load(name, fallback) {
-  try { return JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch { return fallback; }
+  let text;
+  try { text = fs.readFileSync(file(name), 'utf8'); } catch { return fallback; }
+  try { return JSON.parse(text); } catch {
+    // Kept aside, not overwritten by the next save, in case it can be repaired.
+    try { fs.renameSync(file(name), file(`${name}.corrupt-${Date.now()}`)); } catch {}
+    return fallback;
+  }
 }
 const timers = {};
 function writeNow(name) {
@@ -51,8 +67,8 @@ function writeFileSafe(f, data, mode) {
   } catch (e) { console.error('could not save', f, e.message); }
 }
 /** Saves a store a moment later, so bursts of changes become one write. */
-function dirty(name) {
-  if (!timers[name]) timers[name] = setTimeout(() => writeNow(name), 400);
+function dirty(name, ms = 400) {
+  if (!timers[name]) timers[name] = setTimeout(() => writeNow(name), ms);
 }
 function flush() { for (const name of Object.keys(timers)) writeNow(name); }
 let store, S;   // S: settings
@@ -77,27 +93,30 @@ const passwords = {
     const list = this.list();
     let n = 0;
     for (const l of logins) {
-      const host = lib.passwordHost(l.url);
+      const host = lib.passwordHost(l.url), scheme = lib.passwordScheme(l.url);
       if (!host || !l.password) continue;
-      const have = list.find(x => x.host === host && x.username === l.username);
-      if (have) have.password = l.password; else list.push({ host, username: l.username, password: l.password });
+      const have = list.find(x => lib.passwordFor(x, host, scheme) && x.username === l.username);
+      if (have) { have.password = l.password; have.scheme = scheme; } else list.push({ host, scheme, username: l.username, password: l.password });
       n++;
     }
     this.write(list);
     return n;
   },
-  accounts: host => { try { return passwords.list().filter(x => x.host === host).map(x => x.username).sort(); } catch { return []; } },
-  password: (host, user) => { try { return passwords.list().find(x => x.host === host && x.username === user)?.password ?? null; } catch { return null; } },
+  accounts: (host, scheme) => { try { return passwords.list().filter(x => lib.passwordFor(x, host, scheme)).map(x => x.username).sort(); } catch { return []; } },
+  password: (host, scheme, user) => { try { return passwords.list().find(x => lib.passwordFor(x, host, scheme) && x.username === user)?.password ?? null; } catch { return null; } },
 };
 
 function addHistory(url, title) {
   if (!/^https?:/.test(url)) return;
   const h = store.history, last = h[h.length - 1];
-  if (last && last.url === url) last.title = title;
-  else {
-    h.push({ url, title, date: Date.now() });
-    if (h.length > 5000) h.splice(0, h.length - 5000);
+  if (last && last.url === url) {
+    if (last.title === title) return;
+    last.title = title;
+    dirty('history', 5000);   // pages that keep changing their title (counters, tickers) mustn't rewrite the file each time
+    return;
   }
+  h.push({ url, title, date: Date.now() });
+  if (h.length > 5000) h.splice(0, h.length - 5000);
   dirty('history');
 }
 const candidates = () => lib.bmLinks(store.bookmarks).map(b => b.url).concat(store.history.map(h => h.url).reverse());
@@ -214,6 +233,7 @@ class Win {
     this.win.on('hide', () => this.hideSubs());
     this.win.on('show', () => this.updateSubs());
     this.win.on('move', () => this.layoutSubs());
+    this.win.on('close', () => this.saveSession());
     this.win.on('closed', () => this.closed());
     // Windows: a right-click on the toolbar's drag area shows the tab bar menu, not the system one.
     this.win.on('system-context-menu', e => { e.preventDefault(); this.tabMenu(); });
@@ -250,7 +270,8 @@ class Win {
     wc.on('before-input-event', (e, i) => this.key(e, i));
     // Pages that failed while the VPN was connecting load again once it's up (see app.whenReady).
     wc.on('did-fail-load', (_e, code, _d, url, main) => { if (main && code !== -3) wc.failedLoad = url; });
-    wc.on('did-finish-load', () => { wc.failedLoad = null; });
+    // Cleared when a new load starts, not when it finishes: the error page of a failed load finishes loading too.
+    wc.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) wc.failedLoad = null; });
     // target=_blank and window.open: a new tab next to this one; Ctrl+click and middle-click: in the background.
     // Websites can't open the browser's own pages.
     const internal = u => u.startsWith('sfwb:') && !wc.getURL().startsWith('sfwb:');
@@ -310,11 +331,16 @@ class Win {
     if (v === this.tab) this.pushState(); else this.pushTabs();
   }
 
+  /** The session to restore is the last window's: with several open, none saves until only one is left. Written only
+   *  when its addresses or selection change. */
   saveSession() {
+    if (wins.size !== 1 || !wins.has(this)) return;
     // Web pages only; the selected index counts among those.
     const keep = this.tabs.map(t => /^https?:/.test(t.webContents.getURL()));
-    S.lastTabs = this.tabs.filter((_, i) => keep[i]).map(t => t.webContents.getURL());
-    S.lastSelected = keep.slice(0, this.current).filter(Boolean).length;
+    const tabs = this.tabs.filter((_, i) => keep[i]).map(t => t.webContents.getURL()), selected = keep.slice(0, this.current).filter(Boolean).length;
+    if (S.lastSelected === selected && JSON.stringify(S.lastTabs) === JSON.stringify(tabs)) return;
+    S.lastTabs = tabs;
+    S.lastSelected = selected;
     dirty('settings');
   }
 
@@ -337,7 +363,7 @@ class Win {
     const enabled = S.adblock ?? true;
     this.bar.webContents.send('sfwb:state', {
       url: url === 'about:blank' ? '' : url,
-      shield: { on, site, tip: (!enabled ? 'The ad blocker is off.' : on ? `Blocking ads${site ? ' on ' + site : ''}.`
+      shield: { on, site, vpnDown: vpn.down(), tip: (vpn.down() ? "The VPN isn't connected: pages wait until it is. " : '') + (!enabled ? 'The ad blocker is off.' : on ? `Blocking ads${site ? ' on ' + site : ''}.`
         : `Ads are allowed on ${site || 'this site'}.`) + ' Click for the ad blocker, VPN and DNS.' },
       opacity: this.win.getOpacity(), minOpacity: S.minOpacity ?? 0.5, onTop: this.win.isAlwaysOnTop(),
       bookmarksBar: barShown(), canBookmark: webURL(url), bookmarked: !!bookmarkFor(url),
@@ -453,6 +479,11 @@ class Win {
     this.updateSubs();
   }
 
+  stepOpacity(d) {
+    this.setOpacity((S.opacity ?? 1) + d);
+    this.pushState();
+  }
+
   togglePin() {
     const on = !this.win.isAlwaysOnTop();
     this.win.setAlwaysOnTop(on, 'floating');
@@ -533,6 +564,10 @@ class Win {
     const v = new WebContentsView({ webPreferences: { sandbox: true } });
     v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     v.webContents.setAudioMuted(true);   // a ready cover loads hidden: no sound until it's shown
+    v.webContents.on('before-input-event', (e, i) => { if (i.type === 'keyDown') panicKey(e, i); });
+    // A cover made while the VPN was connecting loads again once it's up (see online()).
+    v.webContents.on('did-fail-load', (_e, code, _d, u, main) => { if (main && code !== -3) v.webContents.failedLoad = u; });
+    v.webContents.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) v.webContents.failedLoad = null; });
     v.webContents.loadURL(url);
     this.win.contentView.addChildView(v);
     const { width, height } = this.win.getContentBounds();
@@ -642,10 +677,13 @@ class Win {
 
   // MARK: keys (Chrome's Windows shortcut set). Run for every view, so they work while a page has focus.
   key(e, i) {
-    if (i.type !== 'keyDown') return;
+    if (i.type !== 'keyDown' || panicKey(e, i)) return;
     const ctrl = i.control || (isMac && i.meta), k = i.key.length === 1 ? i.key.toLowerCase() : i.key, sh = i.shift;
     let f = null;
-    if (ctrl && !i.alt) {
+    if (ctrl && i.alt && !sh) {
+      // As on macOS (Option-Command there): opacity up and down, keep on top.
+      f = { ArrowUp: () => this.stepOpacity(0.1), ArrowDown: () => this.stepOpacity(-0.1), t: () => this.togglePin() }[k];
+    } else if (ctrl && !i.alt) {
       f = {
         t: () => sh ? this.reopenTab() : this.newTab(),
         n: () => !sh && new Win([]),
@@ -706,7 +744,7 @@ function adChanged() {
 
 function pauseMedia(wc) {
   for (const f of wc.mainFrame.framesInSubtree) {
-    f.executeJavaScript("document.querySelectorAll('video, audio').forEach(m => m.pause())").catch(() => {});
+    f.executeJavaScript("document.querySelectorAll('video, audio').forEach(m => m.pause()); if (navigator.mediaSession) { navigator.mediaSession.metadata = null; navigator.mediaSession.playbackState = 'none'; }").catch(() => {});
   }
 }
 
@@ -715,6 +753,7 @@ function togglePanic() {
   if (panicked) {
     panicked = false;
     for (const w of wins) {
+      clearTimeout(w.minimizeTimer);
       for (const t of w.tabs) t.webContents.setAudioMuted(false);
       w.hideCover();
       if (w.win.isMinimized()) w.win.restore();
@@ -726,7 +765,7 @@ function togglePanic() {
   }
   for (const w of wins) w.hideSubs();   // first, before anything else moves
   const action = S.panicAction || 'minimize';
-  if (action === 'quit') { try { vpn.stop(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
+  if (action === 'quit') { try { vpn.stop(); for (const w of wins) w.saveSession(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
   for (const w of wins) {
     for (const t of w.tabs) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
@@ -734,15 +773,35 @@ function togglePanic() {
     else {
       // Blank the window first: Windows keeps the last picture for Alt+Tab and the taskbar preview.
       w.showCover(BLANK);
-      setTimeout(() => w.win.minimize(), 60);
+      w.minimizeTimer = setTimeout(() => w.win.minimize(), 60);
     }
   }
   for (const p of BrowserWindow.getAllWindows()) if (p.isVisible() && ![...wins].some(w => w.win === p)) { p.hide(); hiddenByPanic.push(p); }   // Settings, Import
 }
 
+/** A press of the panic shortcut. Presses within 300 ms of the last are a key bounce or a double press: ignored. */
+let lastPanicPress = 0;
+function panicPressed() {
+  const now = Date.now();
+  if (now - lastPanicPress < 300) return;
+  lastPanicPress = now;
+  togglePanic();
+}
+
+/** Whether the system took the panic shortcut; Settings says so when it didn't. */
+let panicRegistered = false;
+/** When it didn't, the shortcut still works while the browser is in front. Returns whether the key was it. */
+function panicKey(e, i) {
+  if (panicRegistered || !S.panicShortcut || !lib.inputMatches(S.panicShortcut, i)) return false;
+  e.preventDefault();
+  panicPressed();
+  return true;
+}
 function registerPanic() {
   globalShortcut.unregisterAll();
-  try { return !!S.panicShortcut && globalShortcut.register(S.panicShortcut, togglePanic); } catch { return false; }
+  try { panicRegistered = !!S.panicShortcut && globalShortcut.register(S.panicShortcut, panicPressed); } catch { panicRegistered = false; }
+  for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://settings')) wc.send('sfwb:settings');
+  return panicRegistered;
 }
 
 /** Why a shortcut can't be used, or null when it's free. Call with the browser's own hotkey unregistered. */
@@ -804,6 +863,9 @@ function openImport(first) {
 }
 
 async function importCSV(parent) {
+  try { await importCSVFile(parent); } catch (e) { dialog.showErrorBox("Couldn't import the passwords", e.message); }
+}
+async function importCSVFile(parent) {
   const r = await dialog.showOpenDialog(parent, { message: 'Choose a passwords file exported from Chrome, Firefox, Edge or a password manager',
     filters: [{ name: 'CSV files', extensions: ['csv'] }], properties: ['openFile'] });
   if (r.canceled || !r.filePaths[0]) return;
@@ -815,6 +877,9 @@ async function importCSV(parent) {
 }
 
 async function exportCSV(parent) {
+  try { await exportCSVFile(parent); } catch (e) { dialog.showErrorBox("Couldn't export the passwords", e.message); }
+}
+async function exportCSVFile(parent) {
   const list = passwords.list();
   if (!list.length) { await dialog.showMessageBox(parent, { message: 'No saved passwords to export' }); return; }
   const ok = await dialog.showMessageBox(parent, { type: 'warning', buttons: ['Export…', 'Cancel'], defaultId: 0, cancelId: 1,
@@ -823,7 +888,7 @@ async function exportCSV(parent) {
   const r = await dialog.showSaveDialog(parent, { defaultPath: path.join(app.getPath('downloads'), 'SFW Browser Passwords.csv'),   // Documents is often synced to OneDrive
     filters: [{ name: 'CSV files', extensions: ['csv'] }] });
   if (r.canceled || !r.filePath) return;
-  const logins = list.map(x => ({ url: `https://${x.host}/`, username: x.username, password: x.password }))
+  const logins = list.map(x => ({ url: `${x.scheme || 'https'}://${x.host}/`, username: x.username, password: x.password }))
     .sort((a, b) => (a.url + a.username).localeCompare(b.url + b.username));
   fs.writeFileSync(r.filePath, lib.writePasswordCSV(logins), { mode: 0o600 });
 }
@@ -835,8 +900,10 @@ async function runImport(sender, index, kinds) {
   const progress = (text, f) => { if (!sender.isDestroyed()) sender.send('sfwb:progress', text, f); };
   // Reading is the first half, saving into the browser the second.
   const data = await importer.read(src, kinds, { progress: (t, f) => progress(t, f * 0.5) });
-  const done = [];
-  if (kinds.includes('bookmarks')) {
+  const done = [], saveFailed = [];
+  // Each kind on its own: one that can't be saved (passwords on Linux without a keyring) doesn't stop the rest.
+  const save = (kind, f) => { if (kinds.includes(kind)) return Promise.resolve().then(f).catch(e => { saveFailed.push(`Couldn't save the ${kind}: ${e.message}`); }); };
+  await save('bookmarks', () => {
     const have = new Set(lib.bmLinks(store.bookmarks).map(b => b.url));
     let n = 0;
     for (const b of data.bookmarks) {
@@ -847,33 +914,34 @@ async function runImport(sender, index, kinds) {
     }
     bookmarksChanged();
     done.push(`${n} bookmarks`);
-  }
-  if (kinds.includes('history')) {
+  });
+  await save('history', () => {
     const have = new Set(store.history.map(h => h.url));
     store.history.push(...data.history.filter(h => /^https?:/.test(h.url) && !have.has(h.url)));
     store.history.sort((a, b) => a.date - b.date);
     if (store.history.length > 5000) store.history.splice(0, store.history.length - 5000);
     dirty('history');
     done.push(`${data.history.length} history entries`);
-  }
-  if (kinds.includes('passwords') && data.logins.length) {
+  });
+  if (data.logins.length) await save('passwords', () => {
     progress('Saving passwords…', 0.55);
     done.push(`${passwords.save(data.logins)} passwords`);
-  }
-  if (kinds.includes('cookies')) {
+  });
+  await save('cookies', async () => {
     let set = 0;
     for (const [i, c] of data.cookies.entries()) {
       try { await session.defaultSession.cookies.set(c); set++; } catch {}
       if (i % 25 === 0) progress(`Adding cookies… ${i + 1} of ${data.cookies.length}`, 0.6 + 0.4 * i / data.cookies.length);
     }
     done.push(`${set} cookies`);
-  }
+  });
   progress('Done', 1);
   const notes = [];
   if (data.appBound) {
     notes.push(`${data.appBound} sign-ins are locked by ${src.browser}'s app-bound encryption and can't be read by other apps. Sign in again on those sites.`);
   }
   if (data.unreadable) notes.push(`${data.unreadable} values couldn't be decrypted.`);
+  notes.push(...saveFailed);
   if (kinds.includes('cookies')) notes.push('Reload open pages to use the imported sign-ins.');
   return { browser: src.name, done, problems: data.problems, notes };
 }
@@ -952,7 +1020,8 @@ const api = {
   settings: () => ({
     minOpacity: S.minOpacity ?? 0.5, opaqueSubs: !!S.opaqueSubs, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
     allowed: S.adblockAllow || [], dns: S.dns || 'adguard', dnsChoices: lib.DNS_CHOICES,
-    vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(),
+    vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(), vpnDown: vpn.down(),
+    panicShortcut: S.panicShortcut || '', panicOK: panicRegistered || !S.panicShortcut,
     panicAction: S.panicAction || 'minimize', coverKind: S.coverKind || 'google', coverSite: S.coverSite || '', coverFile: S.coverFile || '',
     keepReady: S.keepReady ?? true, platform: process.platform,
   }),
@@ -964,6 +1033,7 @@ const api = {
   },
   openSettings: () => { openSettings(false); },
   updateLists: () => { adblock.update(); },
+  vpnRetry: () => { vpn.restart(); },
   clearAllowed: () => { S.adblockAllow = []; dirty('settings'); adChanged(); },
   panicChoices: () => {
     globalShortcut.unregisterAll();   // so the check doesn't count the browser's own hotkey as taken
@@ -1035,11 +1105,21 @@ ipcMain.handle('sfwb:subs', (e, msg) => {
 ipcMain.handle('sfwb:login', (e, msg) => {
   const origin = e.senderFrame?.origin || '';
   if (!/^https?:\/\//.test(origin) || !owner.has(e.sender)) throw new Error('refused');
-  const host = lib.passwordHost(origin);
-  if (msg?.accounts) return passwords.accounts(host);
-  if (typeof msg?.fill === 'string') return passwords.password(host, msg.fill);
+  const host = lib.passwordHost(origin), scheme = lib.passwordScheme(origin);
+  if (msg?.accounts) return passwords.accounts(host, scheme);
+  if (typeof msg?.fill === 'string') return passwords.password(host, scheme, msg.fill);
   throw new Error('unknown request');
 });
+
+/** Once the network is there (the VPN connected, or off), pages and ready panic covers that failed while it wasn't load again. */
+function reloadFailed() {
+  for (const w of wins) {
+    for (const v of [...w.tabs, w.readyCover]) {
+      const wc = v?.webContents;
+      if (wc && !wc.isDestroyed() && wc.failedLoad) wc.loadURL(wc.failedLoad);
+    }
+  }
+}
 
 function applyDNS() {
   const c = lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard')) || lib.DNS_CHOICES[1];
@@ -1081,17 +1161,16 @@ else {
     ] }]) : null);
     protocol.handle('sfwb', servePage);
     applyDNS();
+    guardPermissions(session.defaultSession);
     session.defaultSession.on('will-download', onDownload);
     // Until the VPN (when on) has connected or given up, pages wait on a proxy that answers nothing, so nothing goes out
     // without it; then the tabs load again.
     await vpn.hold(session.defaultSession, {
       mode: () => S.vpn || 'warp',
       dns: () => (lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard'))?.addresses || ['1.1.1.1'])[0] || '1.1.1.1',
-      changed: adChanged,
+      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') reloadFailed(); },
     });
-    const online = vpn.restart().then(() => {
-      for (const w of wins) for (const t of w.tabs) if (t.webContents.failedLoad) t.webContents.loadURL(t.webContents.failedLoad);
-    });
+    const online = vpn.restart();
     adblock.start(session.defaultSession, {
       get enabled() { return S.adblock ?? true; },
       get allowed() { return S.adblockAllow || []; },
@@ -1110,10 +1189,11 @@ else {
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => {
     vpn.stop();
+    for (const w of wins) w.saveSession();
     globalShortcut.unregisterAll();
     flush();
   });
 }
 
 // For the end-to-end test, which can't press a global shortcut.
-module.exports = { togglePanic, bars: () => [...wins].map(w => w.bar) };
+module.exports = { togglePanic, bars: () => [...wins].map(w => w.bar), wins: () => [...wins], panicked: () => panicked };

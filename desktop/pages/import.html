@@ -1,32 +1,51 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>Import from Another Browser</title><link rel="stylesheet" href="sfwb://assets/style.css">
-<style> progress { width: 100%; } .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; } ul { padding-left: 18px; } </style>
+<style>
+  @font-face { font-family: "Bagel Fat One"; src: url(bagel-fat-one.woff2) format("woff2"); font-display: block; }
+  body { padding: 20px 22px; }
+  .brand h1 { font-size: 26px; }
+  .brand-head .mascot { height: 46px; }
+  progress { width: 100%; accent-color: var(--accent); }
+  .buttons { display: flex; gap: 8px; justify-content: flex-end; margin: 0; }
+  .brand button { padding: 5px 14px; }
+  /* The light theme's green in both: white text on it is 5.3:1. */
+  .brand button.primary { background: #0f7a63; border-color: transparent; color: #fff; }
+  .brand button.primary:hover:not(:disabled) { background: #0b5e4e; }
+  ul { padding-left: 18px; }
+</style>
 </head>
-<body>
-<!-- Import from another browser. With ?first=1 (first launch) "Not Now" replaces Cancel. -->
-<h1 id="title">Import from another browser</h1>
-<p class="note">Bookmarks, history, cookies (so you stay signed in) and passwords. Nothing leaves this computer.</p>
+<body class="brand">
+<!-- Import from another browser. With ?first=1 (first launch) "Not Now" replaces Cancel and passwords start unticked. -->
+<header class="brand-head">
+  <div><h1 id="title">Import from another browser</h1>
+    <p class="note">Bookmarks, history, cookies (so you stay signed in) and passwords. Nothing leaves this computer.</p></div>
+  <img class="mascot" src="chameleon.png" alt="">
+</header>
 
 <div id="choose">
-  <p id="none" hidden>No other browser was found on this computer.</p>
-  <div id="pick">
-    <p><select id="browser"></select></p>
-    <div id="kinds"></div>
-    <p class="note" id="why"></p>
-  </div>
-  <p><button id="csv">Import Passwords from a CSV File…</button></p>
-  <div class="buttons"><button id="cancel">Cancel</button><button id="go">Import</button></div>
+  <section>
+    <p id="none" hidden>No other browser was found on this computer.</p>
+    <div id="pick">
+      <p><select id="browser" aria-label="Browser to import from"></select></p>
+      <div id="kinds"></div>
+      <p class="note" id="why"></p>
+    </div>
+    <p><button id="csv">Import Passwords from a CSV File…</button></p>
+  </section>
+  <div class="buttons"><button id="cancel">Cancel</button><button id="go" class="primary">Import</button></div>
 </div>
 
-<div id="busy" hidden>
-  <p><progress id="bar" max="1" value="0"></progress></p>
+<section id="busy" hidden>
+  <p><progress id="bar" max="1" value="0" aria-labelledby="step"></progress></p>
   <p class="note" id="step">Starting…</p>
-</div>
+</section>
 
 <div id="summary" hidden>
-  <p id="brought"></p>
-  <ul id="notes"></ul>
-  <div class="buttons"><button id="close">Close</button></div>
+  <section>
+    <p id="brought"></p>
+    <ul id="notes"></ul>
+  </section>
+  <div class="buttons"><button id="close" class="primary">Close</button></div>
 </div>
 
 <script>
@@ -34,7 +53,8 @@ const $ = id => document.getElementById(id);
 const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
 const KINDS = { bookmarks: 'Bookmarks', history: 'History', cookies: 'Cookies (stay signed in)', passwords: 'Passwords' };
 let sources = [];
-if (new URLSearchParams(location.search).has('first')) {
+const first = new URLSearchParams(location.search).has('first');
+if (first) {
   $('title').textContent = 'Bring your data from another browser?';
   $('cancel').textContent = 'Not Now';
 }
@@ -51,7 +71,7 @@ function refresh() {
   for (const box of $('kinds').querySelectorAll('input')) {
     const why = src.unsupported[box.value];
     box.disabled = !!why;
-    box.checked = !why;
+    box.checked = !why && !(first && box.value === 'passwords');   // passwords only when asked for, the first time
     if (why) reasons.add(why);
   }
   $('why').textContent = [...reasons].join(' ');

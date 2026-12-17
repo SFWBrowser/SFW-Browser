@@ -7,7 +7,7 @@ import WebKit
 struct DNSChoice {
     let id: String, name: String, url: String, addresses: [String]
     static let all: [DNSChoice] = [
-        DNSChoice(id: "system", name: "System DNS (off)", url: "", addresses: []),
+        DNSChoice(id: "system", name: "Off: your network's DNS", url: "", addresses: []),
         DNSChoice(id: "adguard", name: "AdGuard DNS: blocks ads and trackers", url: "https://dns.adguard-dns.com/dns-query", addresses: ["94.140.14.14", "94.140.15.15"]),
         DNSChoice(id: "mullvad", name: "Mullvad DNS: blocks ads and trackers", url: "https://adblock.dns.mullvad.net/dns-query", addresses: ["194.242.2.3"]),
         DNSChoice(id: "cloudflare", name: "Cloudflare 1.1.1.1", url: "https://cloudflare-dns.com/dns-query", addresses: ["1.1.1.1", "1.0.0.1"]),
@@ -31,9 +31,9 @@ final class DNSProxy {
     private var resolver: DoH?
     private let queue = DispatchQueue(label: "sfwb.dns")
     private(set) var port: UInt16 = 0
-    /// When the VPN is up, connections leave through its SOCKS5 proxy (after the name is looked up here).
+    /// When the VPN is up, connections leave through its SOCKS5 proxy by name: the tunnel looks names up inside it (WARP
+    /// asks the chosen DNS service, Tor its exit), so no lookup goes out beside the tunnel.
     var upstreamSOCKS: UInt16 = 0
-    var upstreamByName = false
 
     /// Starts or stops the proxy for the chosen DNS, and points WebKit at it.
     func apply() {
@@ -89,14 +89,12 @@ final class DNSProxy {
             let bad = { client.send(content: Data("HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n".utf8),
                                     completion: .contentProcessed { _ in client.cancel() }) }
             guard let resolver = self.resolver else { return bad() }
-            let byName = self.upstreamSOCKS != 0 && self.upstreamByName
-            // .onion names exist only inside Tor.
-            let lookup: (String, @escaping (String?) -> Void) -> Void = byName && host.hasSuffix(".onion") ? { h, d in d(h) } : resolver.resolve
+            let via = self.upstreamSOCKS
+            let lookup: (String, @escaping (String?) -> Void) -> Void = via != 0 ? { h, d in d(h) } : resolver.resolve
             lookup(host) { ip in
               self.queue.async {
                 // No address, or the resolver's "blocked" answer.
                 guard let ip, ip != "0.0.0.0", ip != "::" else { return bad() }
-                let via = self.upstreamSOCKS
                 let server = via == 0 ? NWConnection(host: NWEndpoint.Host(ip), port: port, using: .tcp)
                     : NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: via)!, using: .tcp)
                 server.stateUpdateHandler = { s in
@@ -114,7 +112,7 @@ final class DNSProxy {
                     } else { start() }
                   }
                   if via == 0 { go() } else {
-                      DNSProxy.socks(server, ip: byName ? host : ip, port: port.rawValue) { ok in if ok { go() } else { bad(); server.cancel() } }
+                      DNSProxy.socks(server, ip: ip, port: port.rawValue) { ok in if ok { go() } else { bad(); server.cancel() } }
                   }
                 case .failed, .waiting:
                     bad()

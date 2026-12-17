@@ -112,7 +112,8 @@ $('form').onsubmit = async e => {
   }
 };
 document.addEventListener('keydown', e => {
-  if (e.key === 'Escape') close();
+  // Escape doesn't throw away a typed report without asking.
+  if (e.key === 'Escape' && (!text() || confirm('Discard your report?'))) close();
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && $('result').hidden) $('form').requestSubmit();
 });
 

@@ -6,7 +6,12 @@ const { app, ipcMain, net, webContents } = require('electron');
 const { ElectronBlocker, Request } = require('@ghostery/adblocker-electron');
 const { adActive } = require('./lib');
 
-const UBO = 'https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin';
+// Ghostery's copies of uBlock Origin's lists and scriptlet resources, at the commit of the installed @ghostery/adblocker
+// (2.20.3, its package.json gitHead), never the moving master branch: the scriptlets run inside pages. The unit tests
+// check this against the installed package, so updating the package means updating this too.
+const GHOSTERY_COMMIT = '6f0610bf5eec1f31c4975ce0e707cdf47023e5b5';
+const pinned = url => url.replace('/ghostery/adblocker/master/', `/ghostery/adblocker/${GHOSTERY_COMMIT}/`);
+const UBO = pinned('https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin');
 const LISTS = process.env.SFWB_LISTS ? process.env.SFWB_LISTS.split(',') : [
   'https://easylist.to/easylist/easylist.txt',
   'https://easylist.to/easylist/easyprivacy.txt',
@@ -83,7 +88,8 @@ async function update() {
   status = 'Updating…';
   onChange();
   try {
-    const fetchText = url => net.fetch(url).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; });
+    // fromLists also fetches resources.json from master by itself: that goes to the pinned commit too.
+    const fetchText = url => net.fetch(pinned(url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; });
     const fresh = await ElectronBlocker.fromLists(fetchText, LISTS, { loadNetworkFilters: true, loadCosmeticFilters: true, enableCompression: true });
     fs.writeFileSync(cacheFile(), fresh.serialize());
     blocker = fresh;
@@ -97,4 +103,4 @@ async function update() {
   onChange();
 }
 
-module.exports = { start, update, activeFor, isAdPopup, status: () => status, ready: () => !!blocker };
+module.exports = { start, update, activeFor, isAdPopup, status: () => status, ready: () => !!blocker, GHOSTERY_COMMIT, LISTS, pinned };

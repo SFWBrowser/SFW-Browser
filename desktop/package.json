@@ -1,7 +1,7 @@
 {
   "name": "sfw-browser",
   "productName": "SFW Browser",
-  "version": "0.4.1",
+  "version": "0.4.2",
   "description": "A minimal browser for watching videos in a small window while you work.",
   "main": "main.js",
   "author": "SFW Browser",
@@ -27,7 +27,8 @@
     "dist:linux": "electron-builder --linux AppImage --x64",
     "test:app": "npm run copy-scripts && node test/app.e2e.js",
     "test:subs": "npm run copy-scripts && node test/subs.e2e.js",
-    "test:report": "npm run copy-scripts && node test/report.e2e.js"
+    "test:report": "npm run copy-scripts && node test/report.e2e.js",
+    "test:hardening": "npm run copy-scripts && node test/hardening.e2e.js"
   },
   "build": {
     "appId": "app.sfwb.browser",
@@ -42,6 +43,12 @@
       "pages/**",
       "inject/**"
     ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "grantFileProtocolExtraPrivileges": false
+    },
     "extraResources": [
       {
         "from": "helpers/${os}",

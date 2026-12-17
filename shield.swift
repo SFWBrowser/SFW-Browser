@@ -24,7 +24,7 @@ final class ShieldPanel: NSViewController {
         func caption(_ s: String) -> NSTextField {
             let l = NSTextField(labelWithString: s.uppercased())
             l.font = .systemFont(ofSize: 10, weight: .semibold)
-            l.textColor = .tertiaryLabelColor
+            l.textColor = .secondaryLabelColor   // made 4.5:1 or more below, with the other small print
             return l
         }
         func row(_ title: String, _ sw: NSSwitch, _ action: Selector) -> NSStackView {
@@ -56,9 +56,10 @@ final class ShieldPanel: NSViewController {
             p.controlSize = .small
             p.font = .systemFont(ofSize: 12)
         }
-        let more = NSButton(title: "All settings…", target: self, action: #selector(openSettings))
-        more.bezelStyle = .inline
-        more.controlSize = .small
+        let more = NSButton(title: "", target: self, action: #selector(openSettings))
+        more.isBordered = false
+        more.attributedTitle = NSAttributedString(string: "All settings…", attributes: [
+            .font: NSFont.systemFont(ofSize: 12), .foregroundColor: Brand.ink, .underlineStyle: NSUnderlineStyle.single.rawValue])
 
         rows = [caption("Ad blocker"), row("Block ads", adSwitch, #selector(adToggled)), siteRow, adStatus,
                 caption("VPN"), vpnPopup, vpnStatus,
@@ -77,6 +78,7 @@ final class ShieldPanel: NSViewController {
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
         stack.widthAnchor.constraint(equalToConstant: 300).isActive = true
         stack.wantsLayer = true
+        Brand.deepenNotes(in: stack)   // the captions and status lines: 4.5:1 or more in light and dark
         view = stack
         for n in [Notification.Name.sfwbAdBlock, .sfwbVPN] {
             NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: n, object: nil)
@@ -86,7 +88,8 @@ final class ShieldPanel: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         refresh()
-        // Rows drop in one after another, as the popover grows out of the shield.
+        // Rows drop in one after another, as the popover grows out of the shield; not with Reduce Motion.
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
         for (i, r) in rows.enumerated() {
             r.wantsLayer = true
             guard let l = r.layer else { continue }
@@ -120,6 +123,9 @@ final class ShieldPanel: NSViewController {
         vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
         vpnStatus.stringValue = VPN.shared.status
         dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
+        vpnPopup.isEnabled = NetworkRoute.supported
+        dnsPopup.isEnabled = NetworkRoute.supported
+        if !NetworkRoute.supported { vpnStatus.stringValue = NetworkRoute.needs }
     }
 
     @objc func adToggled() { AdBlock.enabled = adSwitch.state == .on }
