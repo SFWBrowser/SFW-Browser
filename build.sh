@@ -50,7 +50,7 @@ if [ ! -x build/tor/tor ]; then
   for a in aarch64:cad68d130daeaa24a10a6dd3c42174f5c20cbc0a91e84a9e0a88422fafebf0c8 x86_64:ef8d2b4e251b4649816caccac4b1006c0b44aa1d61ee7f08f3e10bb7724a6fd0; do
     arch=${a%%:*}; sum=${a#*:}
     f="build/tor-dl/tor-$arch.tar.gz"
-    curl -sSL -o "$f" "https://dist.torproject.org/torbrowser/$TOR/tor-expert-bundle-macos-$arch-$TOR.tar.gz"
+    curl -fsSL -o "$f" "https://archive.torproject.org/tor-package-archive/torbrowser/$TOR/tor-expert-bundle-macos-$arch-$TOR.tar.gz"
     echo "$sum  $f" | shasum -a 256 -c - >/dev/null || { echo "Tor download checksum mismatch"; rm -rf build/tor build/tor-dl; exit 1; }
     mkdir -p "build/tor-dl/$arch" && tar xzf "$f" -C "build/tor-dl/$arch"
   done

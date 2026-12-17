@@ -32,7 +32,7 @@ if (!fs.existsSync(path.join(out, 'tor' + ext))) {
   const [name, sum] = TOR_BUNDLES[platform];
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-tor-'));
   const file = path.join(tmp, 'tor.tar.gz');
-  run('curl', ['-sSL', '-o', file, `https://dist.torproject.org/torbrowser/${TOR}/tor-expert-bundle-${name}-${TOR}.tar.gz`]);
+  run('curl', ['-fsSL', '-o', file, `https://archive.torproject.org/tor-package-archive/torbrowser/${TOR}/tor-expert-bundle-${name}-${TOR}.tar.gz`]);
   if (crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') !== sum) throw new Error('Tor download checksum mismatch');
   run('tar', ['xzf', 'tor.tar.gz'], { cwd: tmp });
   for (const f of fs.readdirSync(path.join(tmp, 'tor'))) {
