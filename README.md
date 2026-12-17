@@ -78,6 +78,8 @@ load.
 - **Bookmarks.** A bookmarks bar with folders: drag bookmarks to reorder them or drop them on a folder, and drag
   links from a page onto the bar. The star in the address field picks the folder; the Bookmark Manager has the
   folder tree, search and renaming.
+- **Report a problem.** From the tab bar's right-click menu or Settings: write what went wrong, add an email if you
+  want a reply, and it reaches us. Afterwards you can also open a GitHub issue already filled in with the same text.
 - **Tabs, history, downloads and find on page**, with Chrome's shortcuts.
 
 ## Screens
@@ -178,6 +180,7 @@ tests/run-import-test.sh       # importer, against fake browser profiles
 tests/run-filters-test.sh      # filter-list converter
 tests/run-bookmarks-test.sh    # bookmark tree: migration, order, moves, import
 tests/run-subtitles-test.sh    # opaque subtitles: coordinates, parsing, drawing
+tests/run-report-test.sh       # Report a Problem: GitHub link, JSON, sending to a local stub
 tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
 tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
 cd desktop && npm test && npm run test:app && npm run test:subs && node test/vpn.e2e.js

@@ -20,8 +20,8 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.4.0.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.4.0.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.4.1.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.4.1.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the VPN's helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
@@ -34,9 +34,10 @@ Windows SmartScreen warns about unsigned installers: click More info, then Run a
 ## Test
 
 ```sh
-npm test             # unit tests: address completion, ad blocker allow list, password CSV, the importer, the bookmarks tree
+npm test             # unit tests: address completion, ad blocker allow list, password CSV, the importer, the bookmarks tree, Report a Problem
 npm run test:app     # runs the app through Playwright and checks it end to end
 npm run test:subs    # "Keep subtitles opaque" end to end, offline (local pages; every other host name is refused)
+npm run test:report  # Report a Problem end to end, offline, against a local stub of the report service
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 

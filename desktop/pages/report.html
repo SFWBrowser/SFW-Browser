@@ -1,0 +1,123 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Report a Problem</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style>
+  @font-face { font-family: "Bagel Fat One"; src: url(bagel-fat-one.woff2) format("woff2"); font-display: block; }
+  body { padding: 20px 22px; }
+  .brand h1 { font-size: 26px; }
+  .brand-head .mascot { height: 46px; }
+  .field { font-weight: 600; margin: 0 0 6px; }
+  textarea, input[type=email] { font: inherit; width: 100%; box-sizing: border-box; padding: 7px 10px; border-radius: 9px;
+    border: 1px solid var(--line); background: Field; color: FieldText; }
+  textarea { height: 130px; resize: none; display: block; }
+  input[type=email]:invalid { border-color: #d33; }
+  .gap { margin-top: 14px; }
+  #page { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; margin: 0 0 0 24px; }
+  .buttons { display: flex; justify-content: flex-end; gap: 8px; margin: 0; }
+  /* The light theme's green in both: white text on it is 5.3:1. */
+  .brand button.primary { background: #0f7a63; border-color: transparent; color: #fff; }
+  .brand button.primary:hover:not(:disabled) { background: #0b5e4e; }
+  .brand button { padding: 5px 14px; }
+  /* The outcome, over the form, as a sheet. */
+  #result { position: fixed; inset: 0; display: grid; place-items: center; padding: 24px;
+    background: color-mix(in srgb, Canvas 45%, transparent); backdrop-filter: blur(3px); }
+  #result .glass { max-width: 380px; padding: 18px 20px; background: color-mix(in srgb, Canvas 88%, transparent); }
+  #result .mascot { height: 40px; display: block; margin: 0 0 8px; }
+  #result h2 { font-size: 19px; }
+  #result p { line-height: 1.45; margin: 0 0 16px; }
+</style></head>
+<body class="brand">
+<!-- Report a Problem: sent to the report service by the main process; on failure, the GitHub issue form instead. -->
+<header class="brand-head">
+  <div><h1>Report a problem</h1>
+    <p class="note">Tell us what went wrong. It goes to the people who make SFW Browser; nothing else is sent.</p></div>
+  <img class="mascot" src="chameleon.png" alt="">
+</header>
+
+<form id="form">
+  <section>
+    <label class="field" for="message">What happened?</label>
+    <textarea id="message" required></textarea>
+    <p class="note" id="count"></p>
+    <label class="field gap" for="email">Email for a reply (optional)</label>
+    <input type="email" id="email" placeholder="you@example.com" autocomplete="email" pattern="[^@\s]+@[^@\s]+\.[^@\s]+">
+    <label class="gap"><input type="checkbox" id="includePage"> Include the current page address</label>
+    <p class="note" id="page"></p>
+    <p class="note gap" id="info"></p>
+  </section>
+  <p class="buttons"><button type="button" id="cancel">Cancel</button><button type="submit" id="send" class="primary">Send</button></p>
+</form>
+
+<div id="result" hidden><div class="glass" role="alertdialog" aria-labelledby="resultTitle" aria-describedby="resultText">
+  <img class="mascot" src="chameleon.png" alt="">
+  <h2 id="resultTitle"></h2>
+  <p id="resultText"></p>
+  <p class="buttons"><button id="second"></button><button id="first" class="primary"></button></p>
+</div></div>
+
+<script>
+const $ = id => document.getElementById(id);
+const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
+const text = () => $('message').value.trim();
+const close = () => call('closeWindowOf');
+let sending = false;
+
+async function load() {
+  const r = await call('reportInfo');
+  $('info').textContent = `Also sent: SFW Browser ${r.version}, ${r.os}`;
+  $('page').textContent = r.page || 'No web page is open.';
+  $('page').title = r.page || '';
+  $('includePage').disabled = !r.page;
+  if (!r.page) $('includePage').checked = false;
+  update();
+}
+function update() {
+  const short = 10 - [...text()].length;
+  $('count').textContent = short > 0 ? `At least 10 characters: ${short} more.` : `${[...text()].length} characters`;
+  $('send').disabled = sending || short > 0 || !$('email').checkValidity();
+}
+$('message').oninput = $('email').oninput = update;
+$('cancel').onclick = close;
+
+/** Shows the outcome over the form, with two buttons. */
+function result(title, body, first, second) {
+  $('resultTitle').textContent = title;
+  $('resultText').textContent = body;
+  for (const [b, [label, act]] of [[$('first'), first], [$('second'), second]]) { b.textContent = label; b.onclick = act; }
+  $('form').inert = true;
+  $('result').hidden = false;
+  $('first').focus();
+}
+const github = async message => { await call('reportOnGitHub', message); close(); };
+
+$('form').onsubmit = async e => {
+  e.preventDefault();
+  update();
+  if ($('send').disabled) return;
+  const message = text();
+  sending = true;
+  $('send').textContent = 'Sending…';
+  update();
+  const r = await call('sendReport', { message, email: $('email').value.trim(), includePage: $('includePage').checked });
+  sending = false;
+  $('send').textContent = 'Send';
+  update();
+  if (r.ok) {
+    $('message').value = '';
+    result('Thanks, your report was sent', 'If you gave an email address, you may get a reply. You can also post it on GitHub, where anyone can follow it.',
+      ['Okay', close], ['Report on GitHub too', () => github(message)]);
+  } else {
+    result("Your report couldn't be sent", `${r.why} You can report it on GitHub instead, with your message filled in.`,
+      ['Report on GitHub', () => github(message)],
+      ['Close', () => { $('result').hidden = true; $('form').inert = false; $('message').focus(); }]);   // keeps the message, to try again
+  }
+};
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') close();
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && $('result').hidden) $('form').requestSubmit();
+});
+
+sfwb.on('report', load);
+load();
+$('message').focus();
+</script>
+</body></html>

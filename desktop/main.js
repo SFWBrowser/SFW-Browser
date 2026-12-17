@@ -2,7 +2,7 @@
 // tabs and the toolbar. The window's opacity is adjustable, it can stay on top, and a global panic shortcut
 // pauses and hides everything. The macOS version (../*.swift) is the reference for how everything behaves.
 const { app, BaseWindow, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session, screen, globalShortcut,
-  shell, dialog, safeStorage, clipboard, webContents: allWebContents } = require('electron');
+  shell, dialog, safeStorage, clipboard, net, webContents: allWebContents } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -19,6 +19,7 @@ app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|SFWBrowser|sfw
 const isMac = process.platform === 'darwin';
 const PRELOAD = path.join(__dirname, 'preload.js');
 const HOME = 'https://www.google.com';
+const REPORT_URL = process.env.SFWB_REPORT_URL || 'https://sfwbrowser.vercel.app/api/report';   // the variable is for the tests
 const BAR_HEIGHT = 62, BOOKMARKS_HEIGHT = 27, REVEAL_ZONE = 6;
 const BLANK = 'data:text/html,<body style="background:%23000">';
 // Linux: under Wayland a window can't read the pointer, move itself or stay on top; XWayland can.
@@ -360,6 +361,7 @@ class Win {
       { label: 'Export Passwords to CSV…', click: () => exportCSV(this.win) },
       { type: 'separator' },
       { label: 'Settings…', click: () => openSettings(false) },
+      { label: 'Report a Problem…', click: () => openReport(this) },
     ];
     this.menuOpen = true;
     Menu.buildFromTemplate(t).popup({ window: this.win, callback: () => { this.menuOpen = false; } });
@@ -771,6 +773,32 @@ function openSettings(first) {
   if (first) w.on('closed', () => { S.panicSetUp = true; dirty('settings'); registerPanic(); });
   return w;
 }
+// Report a Problem: the address of the page in front when it was opened can go with it.
+let reportPage = null;
+function openReport(w) {
+  const url = w?.wc.getURL();
+  reportPage = webURL(url) ? url : null;
+  const open = pageWindows.report && !pageWindows.report.isDestroyed();
+  const win = openPageWindow('report', 'sfwb://report', { width: 500, height: 526, useContentSize: true, resizable: false });
+  if (open) win.webContents.send('sfwb:report');
+  return win;
+}
+const osName = () => lib.osLabel(process.platform, process.getSystemVersion(), process.arch);
+/** Sent from the main process (through the session's proxy, so the VPN when it's on), with a 15 s limit. */
+async function sendReport({ message, email, includePage } = {}) {
+  const text = String(message || '').trim(), mail = String(email || '').trim();
+  if ([...text].length < 10 || !lib.emailOK(mail)) return { ok: false, why: lib.reportError(400, 'invalid') };
+  const body = lib.reportBody({ message: text, email: mail, version: app.getVersion(), os: osName(), page: includePage ? reportPage : null });
+  try {
+    const r = await net.fetch(REPORT_URL, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body),
+      signal: AbortSignal.timeout(15000) });
+    const j = await r.json().catch(() => ({}));
+    return r.status === 200 && j?.ok === true ? { ok: true } : { ok: false, why: lib.reportError(r.status, j?.error) };
+  } catch (e) {
+    return { ok: false, why: lib.reportError(0, null, e?.name === 'TimeoutError') };
+  }
+}
+
 function openImport(first) {
   return openPageWindow('import', `sfwb://import${first ? '?first=1' : ''}`, { width: 520, height: 560 });
 }
@@ -960,6 +988,11 @@ const api = {
     return S.coverFile || '';
   },
   closeWindowOf: ({ e }) => BrowserWindow.fromWebContents(e.sender)?.close(),
+  // Report a Problem
+  openReport: ({ w }) => { openReport(w); },
+  reportInfo: () => ({ version: app.getVersion(), os: osName(), page: reportPage }),
+  sendReport: (_, r) => sendReport(r),
+  reportOnGitHub: (_, message) => shell.openExternal(lib.githubIssueURL(String(message || '').trim(), app.getVersion(), osName())),
   // import and export
   openImport: () => { openImport(false); },
   importCSV: ({ e }) => importCSV(BrowserWindow.fromWebContents(e.sender) || lastWin?.win),

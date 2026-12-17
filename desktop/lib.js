@@ -223,7 +223,48 @@ function panicKeyOK(accel) {
   return /^F\d{1,2}$/.test(key) || parts.some(m => m !== 'Shift');
 }
 
+// Report a Problem: the JSON for the report service, the GitHub issue form filled in, and why a send failed.
+
+const ISSUES = 'https://github.com/SFWBrowser/SFW-Browser/issues/new';
+const MAX_ISSUE_URL = 7000;
+
+/** "Windows 11 (10.0.22631) x64", "Linux 6.8.0-45-generic x64", "macOS 15.2.0 arm64" */
+function osLabel(platform, version, arch) {
+  if (platform === 'win32') return `Windows ${Number(version.split('.')[2]) >= 22000 ? 11 : 10} (${version}) ${arch}`;
+  return `${{ darwin: 'macOS', linux: 'Linux' }[platform] || platform} ${version} ${arch}`;
+}
+
+const emailOK = s => !s || /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(s);
+
+/** "website" is the service's honeypot and stays empty. */
+function reportBody({ message, email, version, os, page }) {
+  return { message, ...(email ? { email } : {}), source: 'app', version, os, ...(page ? { page } : {}), website: '' };
+}
+
+/** A new issue on the problem form, filled in. The message is cut short (with "…") to keep the address under 7000 characters. */
+function githubIssueURL(message, version, os) {
+  const e = s => encodeURIComponent(s.toWellFormed());
+  const title = [...message.split(/\s+/).filter(Boolean).join(' ')].slice(0, 60).join('');
+  const make = m => `${ISSUES}?template=problem.yml&title=${e(title)}&what=${e(m)}&version=${e(version)}&os=${e(os)}&source=app`;
+  let s = make(message), cut = [...message];
+  while (s.length > MAX_ISSUE_URL && cut.length) {
+    cut = cut.slice(0, -(Math.floor((s.length - MAX_ISSUE_URL) / 12) + 1));   // a character is at most 12 characters encoded
+    s = make(cut.join('') + '…');
+  }
+  return s;
+}
+
+/** Why a report wasn't sent, in plain words. Status 0: no answer at all. */
+function reportError(status, error, timedOut) {
+  if (error === 'mail-not-configured') return "The report service isn't set up to deliver messages right now.";
+  if (error === 'rate-limited' || status === 429) return 'Too many reports came from your network in a short time. Try again later.';
+  if (error === 'invalid' || status === 400) return "The report service didn't accept it. Check the email address, if you gave one.";
+  if (!status) return timedOut ? "The report service didn't answer in time." : "The report service couldn't be reached. Check your internet connection.";
+  return `The report service had a problem (error ${status}).`;
+}
+
 module.exports = {
   bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
   csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, DNS_CHOICES, PANIC_CANDIDATES, APP_SHORTCUTS, panicKeyOK,
+  osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,
 };

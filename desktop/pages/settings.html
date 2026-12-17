@@ -24,6 +24,8 @@
     <div><select id="minOpacity"></select>
       <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p>
       <label id="opaqueSubsRow" title="* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque."><input type="checkbox" id="opaqueSubs"> Keep subtitles<span class="star">*</span> opaque</label></div>
+    <span class="label">Help:</span>
+    <div><button id="report">Report a Problem…</button></div>
   </div>
 </section>
 
@@ -105,6 +107,7 @@ $('clearAllowed').onclick = () => call('clearAllowed');
 $('dns').onchange = e => set('dns', e.target.value);
 $('vpn').onchange = e => set('vpn', e.target.value);
 $('bookmarks').onclick = () => call('openBookmarkManager');
+$('report').onclick = () => call('openReport');
 $('openImport').onclick = () => call('openImport');
 $('importCSV').onclick = () => call('importCSV');
 $('exportCSV').onclick = () => call('exportCSV');

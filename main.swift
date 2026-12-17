@@ -593,7 +593,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
                                          [NSGridCell.emptyContentView, hint],
                                          [NSGridCell.emptyContentView, subsBox],
                                          [NSTextField(labelWithString: "Bookmarks:"),
-                                          NSButton(title: "Bookmark Manager…", target: self, action: #selector(openBookmarks))]])
+                                          NSButton(title: "Bookmark Manager…", target: self, action: #selector(openBookmarks))],
+                                         [NSTextField(labelWithString: "Help:"),
+                                          NSButton(title: "Report a Problem…", target: self, action: #selector(reportProblem))]])
         opacity.column(at: 0).xPlacement = .trailing
         opacity.rowSpacing = 6
         opacity.row(at: 3).topPadding = 6
@@ -699,6 +701,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func adUpdateNow() { AdBlock.update() }
     @objc func adClearAllowed() { AdBlock.allowed = [] }
     @objc func openBookmarks() { BookmarkManager.show() }
+    @objc func reportProblem() { (NSApp.delegate as? AppDelegate)?.reportProblem(nil) }
     @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
     @objc func subsToggled() { OpaqueSubtitles.enabled = subsBox.state == .on }
     func windowWillClose(_ n: Notification) { panic.siteChanged() }
@@ -955,7 +958,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                              ("History", #selector(showHistory)), ("Bookmark Manager", #selector(showBookmarks)),
                              ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)),
                              ("Find on Page", #selector(showFind)), ("", nil),
-                             ("Settings…", #selector(openSettings))] as [(String, Selector?)] {
+                             ("Settings…", #selector(openSettings)), ("Report a Problem…", #selector(reportProblem))] as [(String, Selector?)] {
             guard let sel else { m.addItem(.separator()); continue }
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
         }
@@ -963,6 +966,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }()
 
     @objc func openSettings() { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func reportProblem() { ReportController.show(page: web.url) }
     @objc func newTab() { addTab(nil, at: current + 1) }
     @objc func closeCurrentTab() { closeTab(current) }
     @objc func nextTab() { select((current + 1) % tabs.count) }
@@ -1487,6 +1491,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     var controllers: [BrowserController] = []
     var closedTabs: [URL] = []
     var panicked = false
+    var hiddenByPanic: [NSWindow] = []
     var current: BrowserController? { (NSApp.keyWindow?.windowController as? BrowserController) ?? controllers.last }
 
     func applicationDidFinishLaunching(_ n: Notification) {
@@ -1527,6 +1532,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     @objc func newWindow(_ s: Any?) { open([]) }
     @objc func showSettings(_ s: Any?) { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func reportProblem(_ s: Any?) { ReportController.show(page: current?.web.url) }
     @objc func clearHistory() { History.shared.clear() }
     @objc func importBrowser() { Importer.run(firstLaunch: false) }
     @objc func importPasswords() { Importer.importCSV() }
@@ -1541,6 +1547,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 c.hideCover()
                 c.window?.deminiaturizeToFormerSize()
             }
+            hiddenByPanic.forEach { $0.orderFront(nil) }
+            hiddenByPanic = []
             NSApp.activate(ignoringOtherApps: true)
             controllers.forEach { $0.updateSubtitles() }
             return
@@ -1556,6 +1564,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 c.tabs.forEach { $0.pauseAllMediaPlayback(completionHandler: nil); $0.setAllMediaPlaybackSuspended(true, completionHandler: nil) }
                 if PanicPrefs.action == .cover { c.showCover(PanicPrefs.coverTarget) } else { c.window?.shrinkAndMiniaturize() }
             }
+            // Settings, the bookmark manager and Report a Problem (with any sheet on them).
+            hiddenByPanic = NSApp.windows.filter { $0.isVisible && $0.parent == nil && $0.windowController != nil && !($0.windowController is BrowserController) }
+            hiddenByPanic.forEach { $0.orderOut(nil) }
         }
     }
 
@@ -1647,7 +1658,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                      item("Next Tab", #selector(B.nextTab), "]", [.command, .shift]),
                      item("Previous Tab", #selector(B.previousTab), "[", [.command, .shift])]
                      + (1...9).map { item($0 == 9 ? "Last Tab" : "Tab \($0)", #selector(B.selectTabNumber(_:)), "\($0)", tag: $0) })
+        sub("Help", [item("Report a Problem…", #selector(reportProblem(_:)), "", target: self)])
         NSApp.mainMenu = main
+        NSApp.helpMenu = main.items.last?.submenu
     }
 }
 
