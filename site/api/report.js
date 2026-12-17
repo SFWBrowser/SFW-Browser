@@ -1,0 +1,77 @@
+// POST /api/report: a problem report from the site or the apps, sent as an email through Resend.
+// Body (JSON): { message (10..5000 chars), email?, source: "site" | "app", version?, os?, page?, website (honeypot, must be empty) }
+// Answers { ok: true } or { ok: false, error } with one of the fixed error codes below; nothing from the request is echoed.
+// Env: RESEND_API_KEY, REPORT_TO, REPORT_TO_FALLBACK (tried once if Resend refuses REPORT_TO), REPORT_FROM (optional).
+const { redis, visitorHash, readJSON, send } = require('./_lib');
+
+const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
+  'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Cache-Control': 'no-store' };
+const MAX_BYTES = 32 * 1024, PER_HOUR = 5;
+const EMAIL = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+\.[^\s@<>()",;:\\]{2,}$/;
+const oneLine = s => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
+
+/** The cleaned report, or an error code. */
+function validate(b) {
+  if (typeof b.website === 'string' ? b.website !== '' : b.website != null) return 'spam';
+  if (typeof b.message !== 'string') return 'invalid-message';
+  const message = b.message.replace(/\r\n?/g, '\n').replace(/[\u0000-\u0008\u000b-\u001f\u007f]/g, '').trim();
+  if (message.length < 10 || message.length > 5000) return 'invalid-message';
+  const opt = (v, max) => (v == null ? '' : typeof v === 'string' && v.length <= max ? oneLine(v) : null);
+  const email = opt(b.email, 254), version = opt(b.version, 64), os = opt(b.os, 100), page = opt(b.page, 1000);
+  if (email === null || (email && !EMAIL.test(email))) return 'invalid-email';
+  if (version === null || os === null || page === null) return 'invalid-field';
+  const source = b.source == null ? 'site' : b.source;
+  if (source !== 'site' && source !== 'app') return 'invalid-field';
+  return { message, email, source, version, os, page };
+}
+
+async function mail(to, r, ua) {
+  const text = [`Source: ${r.source}`, `Version: ${r.version || '-'}`, `OS: ${r.os || '-'}`, `Page: ${r.page || '-'}`,
+    `Reply to: ${r.email || '-'}`, `User agent: ${oneLine(String(ua || '-')).slice(0, 300)}`, `Received: ${new Date().toISOString()}`,
+    '', r.message].join('\n');
+  return fetch('https://api.resend.com/emails', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      from: process.env.REPORT_FROM || 'SFW Browser <onboarding@resend.dev>',
+      to: [to],
+      subject: '[SFWB report] ' + oneLine(r.message).slice(0, 60),
+      text,
+      ...(r.email && { reply_to: r.email }),
+    }),
+  });
+}
+
+module.exports = async (req, res) => {
+  if (req.method === 'OPTIONS') { res.statusCode = 204; for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v); return res.end(); }
+  const reply = (status, body) => send(res, status, body, CORS);
+  if (req.method !== 'POST') return reply(405, { ok: false, error: 'method-not-allowed' });
+
+  const body = readJSON(req, MAX_BYTES);
+  if (body === 'too-big') return reply(413, { ok: false, error: 'too-big' });
+  if (!body) return reply(400, { ok: false, error: 'bad-json' });
+  const r = validate(body);
+  if (r === 'spam') return reply(200, { ok: true });   // the honeypot was filled: pretend it went through
+  if (typeof r === 'string') return reply(400, { ok: false, error: r });
+
+  const to = process.env.REPORT_TO || process.env.REPORT_TO_FALLBACK, fallback = process.env.REPORT_TO_FALLBACK;
+  if (!process.env.RESEND_API_KEY || !to) return reply(503, { ok: false, error: 'mail-not-configured' });
+
+  try {
+    const key = `rl:${await visitorHash(req, false)}`;
+    const [, n] = await redis(['SET', key, '0', 'EX', '3600', 'NX'], ['INCR', key]);
+    if (n > PER_HOUR) return reply(429, { ok: false, error: 'rate-limited' });
+  } catch {
+    return reply(503, { ok: false, error: 'unavailable' });   // no rate limit without Redis, so no mail either
+  }
+
+  try {
+    let m = await mail(to, r, req.headers['user-agent']);
+    // Resend without a verified domain only delivers to the account's own address: try that one once.
+    if ((m.status === 403 || m.status === 422) && fallback && fallback !== to) m = await mail(fallback, r, req.headers['user-agent']);
+    if (!m.ok) return reply(502, { ok: false, error: 'mail-failed' });
+  } catch {
+    return reply(502, { ok: false, error: 'mail-failed' });
+  }
+  reply(200, { ok: true });
+};

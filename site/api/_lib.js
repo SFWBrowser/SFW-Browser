@@ -1,0 +1,89 @@
+// Shared by the site's functions. Files starting with "_" are not routes.
+const crypto = require('node:crypto');
+
+const REDIS_URL = () => process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
+const REDIS_TOKEN = () => process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
+
+/** Runs Redis commands through Upstash's REST pipeline: redis(['INCR', 'k'], ['GET', 'j']) -> [result, result]. */
+async function redis(...cmds) {
+  if (!REDIS_URL() || !REDIS_TOKEN()) throw new Error('redis-not-configured');
+  const r = await fetch(REDIS_URL().replace(/\/$/, '') + '/pipeline', {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${REDIS_TOKEN()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify(cmds),
+  });
+  if (!r.ok) throw new Error(`redis-${r.status}`);
+  const out = await r.json();
+  for (const o of out) if (o.error) throw new Error('redis-error');
+  return out.map(o => o.result);
+}
+
+const day = () => new Date().toISOString().slice(0, 10);
+
+/** A hash of the visitor that changes every day: the salt is random, lives in Redis for 48 h and is then gone, so old hashes can't be recomputed. No IP is stored. */
+async function visitorHash(req, withUA = true) {
+  const key = `salt:${day()}`;
+  const [, salt] = await redis(['SET', key, crypto.randomBytes(16).toString('hex'), 'EX', '172800', 'NX'], ['GET', key]);
+  const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || '';
+  return crypto.createHash('sha256').update(`${salt}|${ip}|${withUA ? req.headers['user-agent'] || '' : ''}`).digest('hex');
+}
+
+const PLATFORMS = { mac: /macos.*\.zip$/i, win: /\.exe$/i, linux: /\.appimage$/i };
+const RELEASES = 'https://api.github.com/repos/SFWBrowser/SFW-Browser/releases?per_page=100';
+
+/** Download counts from GitHub, cached in Redis for 10 minutes. If GitHub fails, the last good count is used. */
+async function downloads() {
+  const [cached] = await redis(['GET', 'downloads']).catch(() => [null]);
+  const old = cached ? JSON.parse(cached) : null;
+  if (old && Date.now() - old.t < 600e3) return old.d;
+  try {
+    // ponytail: first 100 releases only; page through Link headers if there are ever more.
+    const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site' } });
+    if (!r.ok) throw new Error(`github-${r.status}`);
+    const d = { total: 0, mac: 0, win: 0, linux: 0 };
+    for (const rel of await r.json()) for (const a of rel.assets || []) {
+      d.total += a.download_count;
+      for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) d[os] += a.download_count;
+    }
+    await redis(['SET', 'downloads', JSON.stringify({ t: Date.now(), d })]).catch(() => {});
+    return d;
+  } catch {
+    return old ? old.d : null;
+  }
+}
+
+/** { visitors, visits, downloads, platforms }; a part that can't be read is null. */
+async function stats() {
+  const [counts, dl] = await Promise.all([
+    redis(['GET', 'visitors'], ['GET', 'visits']).catch(() => null),
+    downloads().catch(() => null),
+  ]);
+  return {
+    visitors: counts ? Number(counts[0] || 0) : null,
+    visits: counts ? Number(counts[1] || 0) : null,
+    downloads: dl ? dl.total : null,
+    platforms: dl ? { mac: dl.mac, win: dl.win, linux: dl.linux } : null,
+  };
+}
+
+/** The JSON object body, or null if it is missing or malformed; 'too-big' past max bytes. Vercel has usually parsed it already. */
+function readJSON(req, max) {
+  if (Number(req.headers['content-length']) > max) return 'too-big';
+  let b;
+  try { b = req.body; } catch { return null; }   // Vercel's getter throws on malformed JSON
+  if (typeof b === 'string' || Buffer.isBuffer(b)) {
+    if (b.length > max) return 'too-big';
+    try { b = JSON.parse(b.toString()); } catch { return null; }
+  }
+  return b && typeof b === 'object' && !Array.isArray(b) ? b : null;
+}
+
+function send(res, status, body, headers = {}) {
+  res.statusCode = status;
+  res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  for (const [k, v] of Object.entries(headers)) res.setHeader(k, v);
+  res.end(JSON.stringify(body));
+}
+
+module.exports = { redis, visitorHash, downloads, stats, readJSON, send };

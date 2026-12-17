@@ -1,0 +1,27 @@
+name: Report a problem
+description: Something in SafeForWork Browser doesn't work as it should.
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What went wrong?
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Shown in Settings, for example 0.4.0.
+      placeholder: "0.4.0"
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: macOS 15, Windows 11, Ubuntu 24.04
+  - type: input
+    id: source
+    attributes:
+      label: Sent from
+      description: Filled in when the report comes from the app or the website.
