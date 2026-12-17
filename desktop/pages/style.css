@@ -1,0 +1,20 @@
+/* The browser's own pages: history, bookmarks, downloads, settings and import. */
+:root { color-scheme: light dark; --muted: #8889; --line: #8884; --hover: #8882; }
+body { font: 13px system-ui, "Segoe UI", sans-serif; margin: 0 auto; max-width: 760px; padding: 24px; }
+h1 { font-size: 16px; display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 0 0 12px; }
+h2 { font-size: 12px; opacity: .6; margin: 18px 0 4px; font-weight: 600; }
+input[type=search], input[type=text] { font: inherit; padding: 6px 10px; border-radius: 6px; border: 1px solid var(--line); background: Field; color: FieldText; }
+input[type=search] { width: 100%; box-sizing: border-box; margin-bottom: 8px; padding: 8px 10px; }
+button, select { font: inherit; }
+a.row { display: flex; gap: 12px; padding: 5px 8px; border-radius: 6px; color: inherit; text-decoration: none; cursor: default; }
+a.row:hover { background: var(--hover); }
+.t { opacity: .5; width: 64px; flex: none; }
+.n { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.h, .note, .empty { opacity: .6; }
+.h { flex: none; }
+.note { font-size: 12px; margin: 4px 0 0; max-width: 520px; line-height: 1.4; }
+section { border-top: 1px solid var(--line); padding: 14px 0; }
+section:first-of-type { border-top: 0; }
+label { display: block; margin: 6px 0; }
+.indent { margin-left: 24px; }
+[hidden] { display: none !important; }

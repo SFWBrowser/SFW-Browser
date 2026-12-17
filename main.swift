@@ -1,0 +1,1479 @@
+// SFW Browser (SFWB): a minimal browser. Only the page is visible; hover the top edge for tabs and the toolbar.
+// The window's opacity is adjustable, it can stay on top, and a global panic shortcut pauses and hides everything.
+import Cocoa
+import WebKit
+import Carbon.HIToolbox
+
+let appName = "SFW Browser"
+let defaults = UserDefaults.standard
+let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+let fillJS = Bundle.main.url(forResource: "fill", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
+let supportDir: URL = {
+    let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent(Bundle.main.object(forInfoDictionaryKey: "CFBundleName") as? String ?? appName)
+    try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+    return d
+}()
+let historyTitle = "History", downloadsTitle = "Downloads"
+let historyURL = URL(string: "sfwb://history")!, downloadsURL = URL(string: "sfwb://downloads")!
+extension Notification.Name {
+    static let sfwbDownloads = Notification.Name("sfwbDownloads")
+    static let sfwbMinOpacity = Notification.Name("sfwbMinOpacity")
+    static let sfwbPanicPrefs = Notification.Name("sfwbPanicPrefs")
+}
+
+/// Lowest opacity the slider allows, so the window can't be faded out of sight by accident.
+var minOpacity: Double {
+    get { defaults.object(forKey: "minOpacity") as? Double ?? 0.5 }
+    set { defaults.set(newValue, forKey: "minOpacity"); NotificationCenter.default.post(name: .sfwbMinOpacity, object: nil) }
+}
+
+func esc(_ s: String) -> String {
+    s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: "\"", with: "&quot;")
+}
+
+final class DragView: NSVisualEffectView {
+    override var mouseDownCanMoveWindow: Bool { true }
+}
+
+final class BrowserWindow: NSWindow {
+    override var canBecomeKey: Bool { true }
+    override var canBecomeMain: Bool { true }
+}
+
+// MARK: history
+
+final class History {
+    static let shared = History()
+    struct Entry: Codable { var url: String; var title: String; var date: Date }
+    private(set) var entries: [Entry] = []
+    private let file = supportDir.appendingPathComponent("history.json")
+    init() {
+        if let d = try? Data(contentsOf: file), let e = try? JSONDecoder().decode([Entry].self, from: d) { entries = e }
+    }
+    func add(url: URL, title: String) {
+        guard let s = url.scheme, s == "http" || s == "https" else { return }
+        if let last = entries.last, last.url == url.absoluteString { entries[entries.count - 1].title = title; save(); return }
+        entries.append(Entry(url: url.absoluteString, title: title, date: Date()))
+        if entries.count > 5000 { entries.removeFirst(entries.count - 5000) }
+        save()
+    }
+    func clear() { entries = []; save() }
+    private func save() {
+        let snapshot = entries, f = file
+        DispatchQueue.global(qos: .utility).async { try? JSONEncoder().encode(snapshot).write(to: f, options: .atomic) }
+    }
+    func html() -> String {
+        let day = DateFormatter(); day.dateStyle = .full
+        let time = DateFormatter(); time.timeStyle = .short
+        var rows = "", lastDay = ""
+        for e in entries.reversed() {
+            let d = day.string(from: e.date)
+            if d != lastDay { rows += "<h2>\(esc(d))</h2>"; lastDay = d }
+            let host = URL(string: e.url)?.host ?? ""
+            rows += "<a href=\"\(esc(e.url))\"><span class=t>\(time.string(from: e.date))</span><span class=n>\(esc(e.title.isEmpty ? e.url : e.title))</span><span class=h>\(esc(host))</span></a>"
+        }
+        return listPage(title: historyTitle, search: "Search history", rows: rows, empty: "No history yet.")
+    }
+    /// Adds visits from another browser, newest kept when over the cap.
+    func merge(_ visits: [ImportedVisit]) {
+        let have = Set(entries.map(\.url))
+        entries += visits.filter { !have.contains($0.url) && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
+            .map { Entry(url: $0.url, title: $0.title, date: $0.date) }
+        entries.sort { $0.date < $1.date }
+        if entries.count > 5000 { entries.removeFirst(entries.count - 5000) }
+        save()
+    }
+}
+
+/// A searchable list page, for history and bookmarks.
+func listPage(title: String, search: String, rows: String, empty: String) -> String {
+    """
+    <!doctype html><html><head><meta charset=utf-8><title>\(title)</title><style>
+    :root { color-scheme: light dark; }
+    body { font: 13px -apple-system, system-ui; margin: 0 auto; max-width: 760px; padding: 24px; }
+    input { width: 100%; font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid #8884; margin-bottom: 8px; }
+    h2 { font-size: 12px; opacity: .6; margin: 18px 0 4px; font-weight: 600; }
+    a { display: flex; gap: 12px; padding: 5px 8px; border-radius: 6px; color: inherit; text-decoration: none; }
+    a:hover { background: #8882; }
+    .t { opacity: .5; width: 56px; flex: none; } .n { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+    .h { opacity: .5; flex: none; } .empty { opacity: .6; }
+    </style></head><body>
+    <input id=q placeholder="\(search)" autofocus>
+    <div id=list>\(rows.isEmpty ? "<p class=empty>\(empty)</p>" : rows)</div>
+    <script>
+    q.oninput = () => { const s = q.value.toLowerCase();
+      for (const a of list.querySelectorAll('a')) a.style.display = (a.textContent + a.href).toLowerCase().includes(s) ? '' : 'none';
+      for (const h of list.querySelectorAll('h2')) { let n = h.nextElementSibling, any = false;
+        while (n && n.tagName === 'A') { if (n.style.display !== 'none') any = true; n = n.nextElementSibling; }
+        h.style.display = any ? '' : 'none'; } };
+    </script></body></html>
+    """
+}
+
+// MARK: downloads
+
+final class Downloads: NSObject, WKDownloadDelegate, WKScriptMessageHandler {
+    static let shared = Downloads()
+    final class Item {
+        var name: String; var dest: URL?; var state = "Downloading"
+        var progress: Progress?
+        init(name: String) { self.name = name }
+    }
+    private(set) var items: [Item] = []
+    private var byDownload: [ObjectIdentifier: Item] = [:]
+    private var observers: [NSKeyValueObservation] = []
+    private var pending = false
+
+    func track(_ d: WKDownload) {
+        d.delegate = self
+        let item = Item(name: d.originalRequest?.url?.lastPathComponent ?? "download")
+        item.progress = d.progress
+        items.append(item)
+        byDownload[ObjectIdentifier(d)] = item
+        observers.append(d.progress.observe(\.fractionCompleted) { [weak self] _, _ in self?.changed() })
+        changed()
+    }
+    func download(_ d: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
+                  completionHandler: @escaping (URL?) -> Void) {
+        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
+        let base = (suggestedFilename as NSString).deletingPathExtension, ext = (suggestedFilename as NSString).pathExtension
+        var dest = dir.appendingPathComponent(suggestedFilename), n = 1
+        while FileManager.default.fileExists(atPath: dest.path) {
+            dest = dir.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"); n += 1
+        }
+        if let item = byDownload[ObjectIdentifier(d)] { item.dest = dest; item.name = dest.lastPathComponent }
+        changed()
+        completionHandler(dest)
+    }
+    func downloadDidFinish(_ d: WKDownload) { byDownload[ObjectIdentifier(d)]?.state = "Done"; changed() }
+    func download(_ d: WKDownload, didFailWithError error: Error, resumeData: Data?) {
+        byDownload[ObjectIdentifier(d)]?.state = "Failed"; changed()
+    }
+    // Coalesce progress updates into at most a few page refreshes a second.
+    private func changed() {
+        guard !pending else { return }
+        pending = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
+            self.pending = false
+            NotificationCenter.default.post(name: .sfwbDownloads, object: nil)
+        }
+    }
+    // The downloads page asks to show a file (by its index in the list, never a path) or the folder.
+    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
+        // Only the browser's own pages (loaded with an sfwb:// base URL) may ask; websites can't get that origin.
+        guard m.frameInfo.isMainFrame, m.frameInfo.securityOrigin.protocol == "sfwb", let body = m.body as? [String: Any] else { return }
+        if let i = body["reveal"] as? Int, items.indices.contains(i), let d = items[i].dest {
+            NSWorkspace.shared.activateFileViewerSelecting([d])
+        } else if body["folder"] != nil {
+            NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
+        }
+    }
+    func rows() -> String {
+        let rows = items.enumerated().reversed().map { i, it -> String in
+            let status = it.state == "Downloading" ? "\(Int((it.progress?.fractionCompleted ?? 0) * 100))%" : it.state
+            return "<a onclick='webkit.messageHandlers.sfwb.postMessage({reveal:\(i)})'><span class=n>\(esc(it.name))</span><span class=s>\(status)</span></a>"
+        }.joined()
+        return rows.isEmpty ? "<p class=empty>No downloads yet.</p>" : rows
+    }
+    func html() -> String {
+        """
+        <!doctype html><html><head><meta charset=utf-8><title>\(downloadsTitle)</title><style>
+        :root { color-scheme: light dark; }
+        body { font: 13px -apple-system, system-ui; margin: 0 auto; max-width: 760px; padding: 24px; }
+        h1 { font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
+        button { font: inherit; }
+        a { display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: default; }
+        a:hover { background: #8882; } .n { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+        .s { opacity: .6; } .empty { opacity: .6; }
+        </style></head><body>
+        <h1>Downloads <button onclick='webkit.messageHandlers.sfwb.postMessage({folder:1})'>Open Downloads Folder</button></h1>
+        <div id=list>\(rows())</div></body></html>
+        """
+    }
+}
+
+// MARK: panic shortcut
+
+struct Shortcut: Equatable {
+    var keyCode: UInt16
+    var mods: NSEvent.ModifierFlags
+    var key: String          // the key's character, for comparing with menu key equivalents
+    var label: String
+    static let mask: NSEvent.ModifierFlags = [.command, .option, .control, .shift]
+
+    static func == (a: Shortcut, b: Shortcut) -> Bool { a.keyCode == b.keyCode && a.mods == b.mods }
+
+    var carbonMods: UInt32 {
+        var m = 0
+        if mods.contains(.command) { m |= cmdKey }
+        if mods.contains(.option) { m |= optionKey }
+        if mods.contains(.control) { m |= controlKey }
+        if mods.contains(.shift) { m |= shiftKey }
+        return UInt32(m)
+    }
+
+    static let keyNames: [UInt16: String] = [53: "⎋", 49: "Space", 36: "↩", 48: "⇥", 51: "⌫", 50: "`",
+        122: "F1", 120: "F2", 99: "F3", 118: "F4", 96: "F5", 97: "F6", 98: "F7", 100: "F8", 101: "F9", 109: "F10",
+        103: "F11", 111: "F12", 105: "F13", 107: "F14", 113: "F15", 123: "←", 124: "→", 125: "↓", 126: "↑"]
+
+    init(keyCode: UInt16, mods: NSEvent.ModifierFlags, key: String) {
+        self.keyCode = keyCode
+        self.mods = mods.intersection(Shortcut.mask)
+        self.key = key.lowercased()
+        var l = ""
+        if self.mods.contains(.control) { l += "⌃" }
+        if self.mods.contains(.option) { l += "⌥" }
+        if self.mods.contains(.shift) { l += "⇧" }
+        if self.mods.contains(.command) { l += "⌘" }
+        label = l + (Shortcut.keyNames[keyCode] ?? key.uppercased())
+    }
+    init?(event e: NSEvent) {
+        let isFKey = (96...122).contains(Int(e.keyCode)) && Shortcut.keyNames[e.keyCode]?.hasPrefix("F") == true
+        let mods = e.modifierFlags.intersection(Shortcut.mask)
+        // A panic key must not be typed by accident: it needs a modifier other than Shift alone, or be an F-key.
+        guard isFKey || !mods.subtracting(.shift).isEmpty else { return nil }
+        self.init(keyCode: e.keyCode, mods: mods, key: e.charactersIgnoringModifiers ?? "")
+    }
+
+    // Suggestions, most convenient first. The first free one is the default.
+    static let candidates: [Shortcut] = [
+        Shortcut(keyCode: 6, mods: [.option, .shift], key: "z"),
+        Shortcut(keyCode: 53, mods: .option, key: "\u{1b}"),
+        Shortcut(keyCode: 50, mods: .option, key: "`"),
+        Shortcut(keyCode: 53, mods: .control, key: "\u{1b}"),
+        Shortcut(keyCode: 50, mods: .control, key: "`"),
+        Shortcut(keyCode: 49, mods: [.control, .option], key: " "),
+        Shortcut(keyCode: 4, mods: [.control, .option, .command], key: "h"),
+    ]
+
+    static var saved: Shortcut? {
+        get {
+            guard let d = defaults.dictionary(forKey: "panicShortcut"), let k = d["keyCode"] as? Int, let m = d["mods"] as? Int,
+                  let key = d["key"] as? String else { return nil }
+            return Shortcut(keyCode: UInt16(k), mods: NSEvent.ModifierFlags(rawValue: UInt(m)), key: key)
+        }
+        set {
+            guard let s = newValue else { defaults.removeObject(forKey: "panicShortcut"); return }
+            defaults.set(["keyCode": Int(s.keyCode), "mods": Int(s.mods.rawValue), "key": s.key], forKey: "panicShortcut")
+        }
+    }
+}
+
+/// The global panic hotkey, through Carbon: works while another app is active and needs no Accessibility permission.
+enum PanicHotkey {
+    static var ref: EventHotKeyRef?
+    static var action: () -> Void = {}
+    static let id = EventHotKeyID(signature: OSType(0x5346_5742), id: 1)   // "SFWB"
+
+    static func installHandler() {
+        var spec = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        InstallEventHandler(GetApplicationEventTarget(), { _, _, _ in PanicHotkey.action(); return noErr }, 1, &spec, nil, nil)
+    }
+    @discardableResult
+    static func register(_ s: Shortcut) -> Bool {
+        unregister()
+        return RegisterEventHotKey(UInt32(s.keyCode), s.carbonMods, id, GetApplicationEventTarget(), 0, &ref) == noErr
+    }
+    static func unregister() {
+        if let r = ref { UnregisterEventHotKey(r); ref = nil }
+    }
+
+    /// Why a shortcut can't be used, or nil when it's free. Call with the browser's own hotkey unregistered.
+    static func conflict(_ s: Shortcut) -> String? {
+        // Another app's global hotkey: registering the same combination fails.
+        var probe: EventHotKeyRef?
+        let probeID = EventHotKeyID(signature: OSType(0x5346_5750), id: 2)
+        if RegisterEventHotKey(UInt32(s.keyCode), s.carbonMods, probeID, GetApplicationEventTarget(), 0, &probe) == noErr {
+            UnregisterEventHotKey(probe!)
+        } else { return "used by another app" }
+        // macOS's own shortcuts (Keyboard Shortcuts in System Settings) that are switched on.
+        if let hot = UserDefaults(suiteName: "com.apple.symbolichotkeys")?.dictionary(forKey: "AppleSymbolicHotKeys") {
+            for case let entry as [String: Any] in hot.values where (entry["enabled"] as? Bool) == true {
+                guard let p = (entry["value"] as? [String: Any])?["parameters"] as? [Int], p.count == 3 else { continue }
+                let m = NSEvent.ModifierFlags(rawValue: UInt(p[2])).intersection(Shortcut.mask)
+                if p[1] == Int(s.keyCode) && m == s.mods { return "used by macOS" }
+            }
+        }
+        // The browser's own menu shortcuts.
+        func walk(_ menu: NSMenu?) -> Bool {
+            for i in menu?.items ?? [] {
+                if !i.keyEquivalent.isEmpty, i.keyEquivalent.lowercased() == s.key,
+                   i.keyEquivalentModifierMask.intersection(Shortcut.mask) == s.mods { return true }
+                if walk(i.submenu) { return true }
+            }
+            return false
+        }
+        return walk(NSApp.mainMenu) ? "used by \(appName)" : nil
+    }
+}
+
+/// What the panic shortcut does.
+enum PanicAction: String { case minimize, cover, quit }
+/// What the window shows in place of the page when the action is `cover`.
+enum CoverKind: String { case google, site, file }
+
+struct PanicPrefs {
+    static var action: PanicAction {
+        get { PanicAction(rawValue: defaults.string(forKey: "panicAction") ?? "") ?? .minimize }
+        set { defaults.set(newValue.rawValue, forKey: "panicAction") }
+    }
+    static var coverKind: CoverKind {
+        get { CoverKind(rawValue: defaults.string(forKey: "coverKind") ?? "") ?? .google }
+        set { defaults.set(newValue.rawValue, forKey: "coverKind") }
+    }
+    static var coverSite: String {
+        get { defaults.string(forKey: "coverSite") ?? "" }
+        set { defaults.set(newValue, forKey: "coverSite") }
+    }
+    /// Keep the cover page loaded in the background so it shows instantly.
+    static var keepReady: Bool {
+        get { defaults.object(forKey: "coverKeepReady") as? Bool ?? true }
+        set { defaults.set(newValue, forKey: "coverKeepReady") }
+    }
+    static var coverFile: String {
+        get { defaults.string(forKey: "coverFile") ?? "" }
+        set { defaults.set(newValue, forKey: "coverFile") }
+    }
+    /// The page to show, falling back to Google when the chosen site or file isn't set.
+    static var coverTarget: URL {
+        switch coverKind {
+        case .site: if let u = URL(string: coverSite), u.scheme != nil { return u }
+        case .file: if !coverFile.isEmpty, FileManager.default.fileExists(atPath: coverFile) { return URL(fileURLWithPath: coverFile) }
+        case .google: break
+        }
+        return URL(string: "https://www.google.com")!
+    }
+}
+
+/// The panic settings: shortcut, and what it does. Used on first launch and in the Settings window.
+final class PanicSettingsView: NSView, NSTextFieldDelegate {
+    let keyPopup = NSPopUpButton()
+    var choices: [Shortcut] = []
+    let freeNote = NSTextField(labelWithString: "")
+    var radios: [PanicAction: NSButton] = [:]
+    let coverPopup = NSPopUpButton()
+    let siteField = NSTextField()
+    let fileLabel = NSTextField(labelWithString: "")
+    let chooseFile = NSButton(title: "Choose…", target: nil, action: nil)
+    let keepReady = NSButton(checkboxWithTitle: "Keep ready", target: nil, action: nil)
+    let keepNote = NSTextField(labelWithString: "Opens instantly; may use a few MB more memory.")
+
+    init() {
+        super.init(frame: .zero)
+        keyPopup.target = self
+        keyPopup.action = #selector(keyChanged)
+        let record = NSButton(title: "Record…", target: self, action: #selector(recordKey))
+        freeNote.font = .systemFont(ofSize: 11)
+        freeNote.textColor = .secondaryLabelColor
+
+        let titles: [(PanicAction, String)] = [
+            (.minimize, "Pause videos, mute sound and minimize to the Dock"),
+            (.cover, "Pause videos, mute sound and show:"),
+            (.quit, "Quit \(appName) at once"),
+        ]
+        for (a, t) in titles {
+            let b = NSButton(radioButtonWithTitle: t, target: self, action: #selector(actionChanged(_:)))
+            b.tag = ["minimize": 0, "cover": 1, "quit": 2][a.rawValue]!
+            radios[a] = b
+        }
+        coverPopup.addItems(withTitles: ["Google's home page", "A website", "An HTML file"])
+        coverPopup.target = self
+        coverPopup.action = #selector(coverChanged)
+        siteField.placeholderString = "https://example.com"
+        siteField.delegate = self
+        siteField.target = self
+        siteField.action = #selector(siteChanged)
+        fileLabel.lineBreakMode = .byTruncatingMiddle
+        fileLabel.textColor = .secondaryLabelColor
+        fileLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        chooseFile.target = self
+        chooseFile.action = #selector(pickFile)
+        keepReady.target = self
+        keepReady.action = #selector(keepReadyChanged)
+        keepReady.toolTip = "Keeps the chosen website or file loaded in the background, so when you press the panic shortcut it "
+            + "appears at once, as if it had been open all along, instead of loading from scratch. "
+            + "It may use a few MB more memory."
+        keepNote.font = .systemFont(ofSize: 11)
+        keepNote.textColor = .secondaryLabelColor
+        keepNote.toolTip = keepReady.toolTip
+        let restoreNote = NSTextField(wrappingLabelWithString: "With the first two, press the shortcut again to bring everything back.")
+        restoreNote.font = .systemFont(ofSize: 11)
+        restoreNote.textColor = .secondaryLabelColor
+
+        let keyRow = NSStackView(views: [keyPopup, record])
+        let coverRow = NSStackView(views: [coverPopup, siteField, fileLabel, chooseFile])
+        let keepRow = NSStackView(views: [keepReady, keepNote])
+        let indent = NSStackView(views: [coverRow, keepRow])
+        indent.orientation = .vertical
+        indent.alignment = .leading
+        indent.spacing = 4
+        indent.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
+        let actions = NSStackView(views: [radios[.minimize]!, radios[.cover]!, indent, radios[.quit]!, restoreNote])
+        actions.orientation = .vertical
+        actions.alignment = .leading
+        actions.spacing = 6
+        let grid = NSGridView(views: [[NSTextField(labelWithString: "Panic shortcut:"), keyRow],
+                                      [NSGridCell.emptyContentView, freeNote],
+                                      [NSTextField(labelWithString: "When pressed:"), actions]])
+        grid.column(at: 0).xPlacement = .trailing
+        grid.row(at: 2).topPadding = 6
+        grid.rowSpacing = 6
+        grid.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(grid)
+        NSLayoutConstraint.activate([
+            grid.leadingAnchor.constraint(equalTo: leadingAnchor), grid.trailingAnchor.constraint(equalTo: trailingAnchor),
+            grid.topAnchor.constraint(equalTo: topAnchor), grid.bottomAnchor.constraint(equalTo: bottomAnchor),
+            siteField.widthAnchor.constraint(equalToConstant: 200),
+            fileLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
+            restoreNote.widthAnchor.constraint(equalToConstant: 360),
+        ])
+        loadShortcuts()
+        loadAction()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    // MARK: shortcut
+    func loadShortcuts(select: Shortcut? = nil) {
+        PanicHotkey.unregister()   // so the check doesn't count the browser's own hotkey as taken
+        let free = Shortcut.candidates.filter { PanicHotkey.conflict($0) == nil }
+        if choices.isEmpty { choices = free.isEmpty ? [Shortcut.candidates[0]] : free }
+        if let cur = Shortcut.saved, !choices.contains(cur) { choices.insert(cur, at: 0) }
+        if let s = select, !choices.contains(s) { choices.insert(s, at: 0) }
+        keyPopup.removeAllItems()
+        choices.forEach { keyPopup.addItem(withTitle: $0.label) }
+        let pick = select ?? Shortcut.saved ?? choices[0]
+        keyPopup.selectItem(at: choices.firstIndex(of: pick) ?? 0)
+        freeNote.stringValue = "Checked on this Mac: \(free.count) of \(Shortcut.candidates.count) suggestions are free. Record… to use another."
+        keyChanged()
+    }
+    @objc func keyChanged() {
+        guard choices.indices.contains(keyPopup.indexOfSelectedItem) else { return }
+        let s = choices[keyPopup.indexOfSelectedItem]
+        Shortcut.saved = s
+        PanicHotkey.register(s)
+    }
+    @objc func recordKey() {
+        guard let s = PanicSettingsView.record() else { return }
+        PanicHotkey.unregister()
+        if let why = PanicHotkey.conflict(s) {
+            if let cur = Shortcut.saved { PanicHotkey.register(cur) }
+            let warn = NSAlert(); warn.messageText = "\(s.label) is \(why)."; warn.informativeText = "Pick another shortcut."
+            warn.runModal()
+            return
+        }
+        loadShortcuts(select: s)
+    }
+    /// Captures the next key combination typed.
+    static func record() -> Shortcut? {
+        let alert = NSAlert()
+        alert.messageText = "Press the new panic shortcut"
+        alert.informativeText = "Use at least one of ⌃ ⌥ ⌘, or an F-key."
+        alert.addButton(withTitle: "Cancel")
+        var got: Shortcut?
+        let monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { e in
+            guard let s = Shortcut(event: e) else { NSSound.beep(); return nil }
+            got = s
+            NSApp.abortModal()
+            return nil
+        }
+        alert.runModal()
+        if let monitor { NSEvent.removeMonitor(monitor) }
+        return got
+    }
+
+    // MARK: action
+    func loadAction() {
+        radios.forEach { $0.value.state = $0.key == PanicPrefs.action ? .on : .off }
+        coverPopup.selectItem(at: ["google": 0, "site": 1, "file": 2][PanicPrefs.coverKind.rawValue]!)
+        siteField.stringValue = PanicPrefs.coverSite
+        fileLabel.stringValue = PanicPrefs.coverFile.isEmpty ? "No file chosen" : (PanicPrefs.coverFile as NSString).lastPathComponent
+        fileLabel.toolTip = PanicPrefs.coverFile
+        let cover = PanicPrefs.action == .cover, kind = PanicPrefs.coverKind
+        coverPopup.isEnabled = cover
+        siteField.isHidden = kind != .site
+        siteField.isEnabled = cover
+        fileLabel.isHidden = kind != .file
+        chooseFile.isHidden = kind != .file
+        chooseFile.isEnabled = cover
+        keepReady.state = PanicPrefs.keepReady ? .on : .off
+        keepReady.isHidden = kind == .google
+        keepNote.isHidden = kind == .google
+        keepReady.isEnabled = cover
+        NotificationCenter.default.post(name: .sfwbPanicPrefs, object: nil)
+    }
+    @objc func keepReadyChanged() {
+        PanicPrefs.keepReady = keepReady.state == .on
+        loadAction()
+    }
+    @objc func actionChanged(_ sender: NSButton) {
+        PanicPrefs.action = [PanicAction.minimize, .cover, .quit][sender.tag]
+        loadAction()
+    }
+    @objc func coverChanged() {
+        PanicPrefs.coverKind = [CoverKind.google, .site, .file][coverPopup.indexOfSelectedItem]
+        if PanicPrefs.coverKind == .file && PanicPrefs.coverFile.isEmpty { pickFile() }
+        loadAction()
+        if PanicPrefs.coverKind == .site { window?.makeFirstResponder(siteField) }
+    }
+    var typedSite: String {
+        var s = siteField.stringValue.trimmingCharacters(in: .whitespaces)
+        if !s.isEmpty && !s.contains("://") { s = "https://" + s }
+        return s
+    }
+    /// Saved on every keystroke, so closing the window without pressing Return keeps it.
+    func controlTextDidChange(_ n: Notification) { PanicPrefs.coverSite = typedSite }
+    @objc func siteChanged() {
+        PanicPrefs.coverSite = typedSite
+        siteField.stringValue = typedSite
+        NotificationCenter.default.post(name: .sfwbPanicPrefs, object: nil)
+    }
+    func controlTextDidEndEditing(_ n: Notification) { siteChanged() }
+    @objc func pickFile() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.html]
+        p.message = "Choose the page to show when you press the panic shortcut"
+        if p.runModal() == .OK, let u = p.url { PanicPrefs.coverFile = u.path }
+        loadAction()
+    }
+
+    /// First launch: the same settings in a dialog.
+    static func firstLaunch() {
+        let alert = NSAlert()
+        alert.messageText = "Set up your panic shortcut"
+        alert.informativeText = "Press it anywhere, even while another app is in front. You can change all of this later in Settings (⌘,)."
+        alert.addButton(withTitle: "Done")
+        let v = PanicSettingsView()
+        v.frame.size = v.fittingSize
+        alert.accessoryView = v
+        alert.runModal()
+        v.siteChanged()
+        if let s = Shortcut.saved { PanicHotkey.register(s) }
+        defaults.set(true, forKey: "panicSetUp")
+    }
+}
+
+// MARK: settings
+
+final class SettingsController: NSWindowController, NSWindowDelegate {
+    static let shared = SettingsController()
+    let minPopup = NSPopUpButton()
+    let panic = PanicSettingsView()
+    let adBox = NSButton(checkboxWithTitle: "Block ads, trackers and ad pop-ups", target: nil, action: nil)
+    let adStatus = NSTextField(labelWithString: "")
+    let adAllowed = NSTextField(wrappingLabelWithString: "")
+    let adClear = NSButton(title: "Block Everywhere Again", target: nil, action: nil)
+    let dnsPopup = NSPopUpButton()
+    let vpnPopup = NSPopUpButton()
+    let vpnStatus = NSTextField(labelWithString: "")
+
+    init() {
+        let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+        w.title = "\(appName) Settings"
+        super.init(window: w)
+        for p in stride(from: 10, through: 90, by: 10) { minPopup.addItem(withTitle: "\(p)%"); minPopup.lastItem?.tag = p }
+        minPopup.target = self
+        minPopup.action = #selector(minChanged)
+        let hint = NSTextField(wrappingLabelWithString: "The opacity slider won't go below this, so the window can't be faded out of sight by accident.")
+        hint.font = .systemFont(ofSize: 11)
+        hint.textColor = .secondaryLabelColor
+        let opacity = NSGridView(views: [[NSTextField(labelWithString: "Lowest opacity:"), minPopup],
+                                         [NSGridCell.emptyContentView, hint]])
+        opacity.column(at: 0).xPlacement = .trailing
+        opacity.rowSpacing = 6
+        let line = NSBox(); line.boxType = .separator
+        let line2 = NSBox(); line2.boxType = .separator
+
+        adBox.target = self
+        adBox.action = #selector(adToggled)
+        let adUpdate = NSButton(title: "Update Lists Now", target: self, action: #selector(adUpdateNow))
+        adUpdate.controlSize = .small
+        adClear.target = self
+        adClear.action = #selector(adClearAllowed)
+        adClear.controlSize = .small
+        for l in [adStatus, adAllowed] { l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor }
+        let adNote = NSTextField(wrappingLabelWithString: "Ads pay for many of the sites you visit. On sites you want to support, "
+            + "click the shield in the toolbar to turn the ad blocker off for that site only; click it again to block ads there again. "
+            + "Uses the public EasyList, EasyPrivacy and AdGuard Turkish filter lists, refreshed every few days.")
+        adNote.font = .systemFont(ofSize: 11)
+        adNote.textColor = .secondaryLabelColor
+        let adStack = NSStackView(views: [adBox, NSStackView(views: [adStatus, adUpdate]), adNote, adAllowed, adClear])
+        adStack.orientation = .vertical
+        adStack.alignment = .leading
+        adStack.spacing = 6
+        dnsPopup.addItems(withTitles: DNSChoice.all.map(\.name))
+        dnsPopup.target = self
+        dnsPopup.action = #selector(dnsChanged)
+        let dnsNote = NSTextField(wrappingLabelWithString: "The browser looks up sites through this service over an encrypted connection "
+            + "(DNS over HTTPS) instead of your network's DNS. This gets past DNS-based site blocks, and the ad-blocking services "
+            + "stop ads before any connection is made. Only this browser is affected. Needs macOS 14 or later.")
+        dnsNote.font = .systemFont(ofSize: 11)
+        dnsNote.textColor = .secondaryLabelColor
+        let dnsGrid = NSGridView(views: [[NSTextField(labelWithString: "Secure DNS:"), dnsPopup], [NSGridCell.emptyContentView, dnsNote]])
+        dnsGrid.column(at: 0).xPlacement = .trailing
+        dnsGrid.rowSpacing = 6
+        vpnPopup.addItems(withTitles: VPNMode.allCases.map(\.title))
+        vpnPopup.target = self
+        vpnPopup.action = #selector(vpnChanged)
+        vpnStatus.font = .systemFont(ofSize: 11)
+        vpnStatus.textColor = .secondaryLabelColor
+        let vpnNote = NSTextField(wrappingLabelWithString: "Only this browser's traffic goes through the VPN; other apps are not affected. "
+            + "Sites see a Cloudflare address instead of yours, and your network can't see which sites you visit.")
+        vpnNote.font = .systemFont(ofSize: 11)
+        vpnNote.textColor = .secondaryLabelColor
+        dnsGrid.insertRow(at: 0, with: [NSTextField(labelWithString: "VPN:"), vpnPopup])
+        dnsGrid.insertRow(at: 1, with: [NSGridCell.emptyContentView, vpnStatus])
+        dnsGrid.insertRow(at: 2, with: [NSGridCell.emptyContentView, vpnNote])
+        dnsGrid.row(at: 3).topPadding = 8
+        vpnNote.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        adStack.addArrangedSubview(dnsGrid)
+        adStack.setCustomSpacing(14, after: adClear)
+        let stack = NSStackView(views: [opacity, line, adStack, line2, panic])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 14
+        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        let root = NSView()
+        root.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: root.topAnchor), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+            hint.widthAnchor.constraint(equalToConstant: 300),
+            line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
+            line2.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
+            adNote.widthAnchor.constraint(equalToConstant: 500),
+            dnsNote.widthAnchor.constraint(equalToConstant: 400),
+            adAllowed.widthAnchor.constraint(equalToConstant: 500),
+        ])
+        w.contentView = root
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbMinOpacity, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbAdBlock, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbVPN, object: nil)
+        refresh()
+        w.center()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc func refresh() {
+        minPopup.selectItem(withTag: Int((minOpacity * 100).rounded()))
+        adBox.state = AdBlock.enabled ? .on : .off
+        dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
+        vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
+        vpnStatus.stringValue = VPN.shared.status
+        let when = AdBlock.lastUpdate.map { RelativeDateTimeFormatter().localizedString(for: $0, relativeTo: Date()) }
+        adStatus.stringValue = "\(AdBlock.status)\(AdBlock.updating ? "" : when.map { ", updated \($0)" } ?? "")"
+        let allowed = AdBlock.allowed.sorted()
+        adAllowed.stringValue = allowed.isEmpty ? "" : "Ads allowed on: " + allowed.joined(separator: ", ")
+        adAllowed.isHidden = allowed.isEmpty
+        adClear.isHidden = allowed.isEmpty
+    }
+    @objc func vpnChanged() { VPN.shared.mode = VPNMode.allCases[vpnPopup.indexOfSelectedItem] }
+    @objc func dnsChanged() { DNSChoice.current = DNSChoice.all[dnsPopup.indexOfSelectedItem] }
+    @objc func adToggled() { AdBlock.enabled = adBox.state == .on }
+    @objc func adUpdateNow() { AdBlock.update() }
+    @objc func adClearAllowed() { AdBlock.allowed = [] }
+    @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
+    func windowWillClose(_ n: Notification) { panic.siteChanged() }
+    override func showWindow(_ sender: Any?) {
+        window?.delegate = self
+        panic.loadShortcuts()
+        panic.loadAction()
+        super.showWindow(sender)
+    }
+}
+
+// MARK: tab strip
+
+final class TabView: NSView {
+    let label = NSTextField(labelWithString: "")
+    let close: NSButton
+    var onSelect: () -> Void = {}
+    var selected = false { didSet { needsDisplay = true } }
+    private var closeAction: () -> Void = {}
+
+    init(title: String, onClose: @escaping () -> Void) {
+        close = NSButton(image: NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close tab")!, target: nil, action: nil)
+        super.init(frame: .zero)
+        label.stringValue = title
+        label.font = .systemFont(ofSize: 11)
+        label.lineBreakMode = .byTruncatingTail
+        label.cell?.truncatesLastVisibleLine = true
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        close.isBordered = false
+        close.imageScaling = .scaleProportionallyDown
+        close.setButtonType(.momentaryChange)
+        closeAction = onClose
+        close.target = self
+        close.action = #selector(doClose)
+        for v in [label, close] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; addSubview(v) }
+        NSLayoutConstraint.activate([
+            close.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
+            close.centerYAnchor.constraint(equalTo: centerYAnchor),
+            close.widthAnchor.constraint(equalToConstant: 10), close.heightAnchor.constraint(equalToConstant: 10),
+            label.leadingAnchor.constraint(equalTo: close.trailingAnchor, constant: 5),
+            label.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -8),
+            label.centerYAnchor.constraint(equalTo: centerYAnchor),
+            heightAnchor.constraint(equalToConstant: 22),
+        ])
+        let w = widthAnchor.constraint(equalToConstant: 170); w.priority = .defaultLow; w.isActive = true
+        widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
+        widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    @objc private func doClose() { closeAction() }
+    override func mouseDown(with e: NSEvent) { onSelect() }
+    override func otherMouseUp(with e: NSEvent) { if e.buttonNumber == 2 { closeAction() } }   // middle click closes
+    override func draw(_ r: NSRect) {
+        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
+        NSColor.labelColor.withAlphaComponent(selected ? 0.18 : 0.06).setFill()
+        p.fill()
+    }
+}
+
+// MARK: window
+
+final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate, NSWindowDelegate {
+    var tabs: [WKWebView] = []
+    var current = 0
+    var web: WKWebView { tabs[current] }
+    var observers: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
+
+    let stage = NSView()
+    let bar = DragView()
+    let tabRow = NSStackView()
+    let urlField = NSTextField()
+    let slider = NSSlider(value: 1, minValue: 0.5, maxValue: 1, target: nil, action: nil)
+    let popover = NSPopover()
+    var pinButton: NSButton!
+    var shieldButton: NSButton!
+    let findBar = DragView()
+    let findField = NSSearchField()
+    let findStatus = NSTextField(labelWithString: "")
+    var hideTimer: Timer?
+    var hoverTimer: Timer?
+    let barHeight: CGFloat = 62
+    let revealZone: CGFloat = 6
+
+    init(urls: [URL], selected: Int = 0) {
+        let w = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
+                              styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+                              backing: .buffered, defer: false)
+        w.titleVisibility = .hidden
+        w.titlebarAppearsTransparent = true
+        for b in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] { w.standardWindowButton(b)?.isHidden = true }
+        w.isMovableByWindowBackground = true
+        w.isOpaque = false
+        w.backgroundColor = .clear
+        w.acceptsMouseMovedEvents = true
+        w.minSize = NSSize(width: 220, height: 140)
+        w.collectionBehavior = [.fullScreenPrimary, .managed]
+        super.init(window: w)
+        w.delegate = self
+
+        let root = NSView()
+        w.contentView = root
+        pin(stage, in: root)
+        buildBar(in: root)
+        buildFindBar(in: root)
+        // Poll the pointer: works while another app is active, where mouse-moved events don't arrive.
+        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.pollPointer() }
+
+        applyMinOpacity()
+        setOpacity(defaults.object(forKey: "opacity") as? Double ?? 1)
+        w.level = defaults.bool(forKey: "onTop") ? .floating : .normal
+        updatePin()
+        NotificationCenter.default.addObserver(self, selector: #selector(refreshDownloads), name: .sfwbDownloads, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyMinOpacity), name: .sfwbMinOpacity, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(prepareCover), name: .sfwbPanicPrefs, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(adBlockChanged), name: .sfwbAdBlock, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(vpnChanged), name: .sfwbVPN, object: nil)
+        if !w.setFrameUsingName("SFWBMain") { w.center() }
+        w.setFrameAutosaveName("SFWBMain")
+
+        for u in (urls.isEmpty ? [nil] : urls.map { Optional($0) }) { addTab(u, select: false) }
+        select(min(max(0, selected), tabs.count - 1))
+        prepareCover()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+
+    func pin(_ v: NSView, in root: NSView) {
+        v.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(v)
+        NSLayoutConstraint.activate([
+            v.leadingAnchor.constraint(equalTo: root.leadingAnchor), v.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            v.topAnchor.constraint(equalTo: root.topAnchor), v.bottomAnchor.constraint(equalTo: root.bottomAnchor),
+        ])
+    }
+
+    // MARK: tabs
+    func makeWebView() -> WKWebView {
+        let cfg = WKWebViewConfiguration()
+        cfg.preferences.isElementFullscreenEnabled = true
+        cfg.mediaTypesRequiringUserActionForPlayback = []
+        cfg.userContentController.add(Downloads.shared, name: "sfwb")
+        LoginAutofill.install(in: cfg.userContentController)
+        AdBlock.apply(to: cfg.userContentController, url: nil)
+        WebRTCGuard.apply(to: cfg.userContentController)
+        if let js = fillJS { cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)) }
+        let v = WKWebView(frame: .zero, configuration: cfg)
+        v.customUserAgent = safariUA
+        v.allowsBackForwardNavigationGestures = true
+        v.allowsMagnification = true
+        v.navigationDelegate = self
+        v.uiDelegate = self
+        observers[ObjectIdentifier(v)] = [
+            v.observe(\.title) { [weak self] _, _ in self?.tabsChanged() },
+            v.observe(\.url) { [weak self, weak v] _, _ in if v === self?.web { self?.showURL() } },
+        ]
+        return v
+    }
+
+    @discardableResult
+    func addTab(_ url: URL?, select sel: Bool = true, at index: Int? = nil) -> WKWebView {
+        let v = makeWebView()
+        let i = index ?? tabs.count
+        tabs.insert(v, at: i)
+        if i <= current && tabs.count > 1 && !sel { current += 1 }
+        if let url { v.load(URLRequest(url: url)) }
+        if sel { select(i) } else { tabsChanged() }
+        return v
+    }
+
+    func select(_ i: Int) {
+        guard tabs.indices.contains(i) else { return }
+        stage.subviews.forEach { $0.removeFromSuperview() }
+        current = i
+        pin(web, in: stage)
+        showURL()
+        tabsChanged()
+        if web.url == nil { focusAddress() } else { window?.makeFirstResponder(web) }
+    }
+
+    func closeTab(_ i: Int) {
+        guard tabs.indices.contains(i) else { return }
+        let v = tabs[i]
+        if let u = v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
+        v.stopLoading()
+        v.pauseAllMediaPlayback(completionHandler: nil)
+        observers[ObjectIdentifier(v)] = nil
+        tabs.remove(at: i)
+        v.removeFromSuperview()
+        if tabs.isEmpty { window?.close(); return }
+        if i < current { current -= 1 } else if i == current { current = min(i, tabs.count - 1) }
+        select(current)
+    }
+
+    func tabsChanged() {
+        tabRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        for (i, v) in tabs.enumerated() {
+            let title = (v.title?.isEmpty == false ? v.title! : v.url?.host) ?? "New Tab"
+            let t = TabView(title: title) { [weak self, weak v] in
+                if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.closeTab(idx) }
+            }
+            t.selected = i == current
+            t.onSelect = { [weak self, weak v] in
+                if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.select(idx) }
+            }
+            t.menu = tabBarMenu
+            tabRow.addArrangedSubview(t)
+        }
+        tabRow.addArrangedSubview(button("plus", "New tab (⌘T)", #selector(newTab)))
+        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+        tabRow.addArrangedSubview(spacer)
+        window?.title = web.title ?? appName
+        saveSession()
+    }
+
+    func saveSession() {
+        let urls = tabs.compactMap { $0.url?.absoluteString }.filter { $0.hasPrefix("http") }
+        defaults.set(urls, forKey: "lastTabs")
+        defaults.set(current, forKey: "lastSelected")
+    }
+
+    lazy var tabBarMenu: NSMenu = {
+        let m = NSMenu()
+        for (title, sel) in [("New Tab", #selector(newTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
+                             ("History", #selector(showHistory)), ("Bookmarks", #selector(showBookmarks)),
+                             ("Downloads", #selector(showDownloads)),
+                             ("Find on Page", #selector(showFind))] as [(String, Selector?)] {
+            guard let sel else { m.addItem(.separator()); continue }
+            let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
+        }
+        return m
+    }()
+
+    @objc func newTab() { addTab(nil, at: current + 1) }
+    @objc func closeCurrentTab() { closeTab(current) }
+    @objc func nextTab() { select((current + 1) % tabs.count) }
+    @objc func previousTab() { select((current - 1 + tabs.count) % tabs.count) }
+    @objc func selectTabNumber(_ sender: NSMenuItem) { select(sender.tag == 9 ? tabs.count - 1 : sender.tag - 1) }
+    @objc func reopenClosedTab() {
+        guard let u = (NSApp.delegate as? AppDelegate)?.closedTabs.popLast() else { return }
+        addTab(u, at: current + 1)
+    }
+    func showPage(_ url: URL, html: String) {
+        if let i = tabs.firstIndex(where: { $0.url == url }) { select(i); tabs[i].loadHTMLString(html, baseURL: url); return }
+        let v = addTab(nil, at: current + 1)
+        v.loadHTMLString(html, baseURL: url)
+        window?.makeFirstResponder(v)
+    }
+    @objc func showHistory() { showPage(historyURL, html: History.shared.html()) }
+    @objc func showBookmarks() { showPage(bookmarksURL, html: Bookmarks.shared.html()) }
+    @objc func toggleBookmark() {
+        guard let u = web.url, u.scheme == "http" || u.scheme == "https" else { NSSound.beep(); return }
+        let on = Bookmarks.shared.toggle(url: u, title: web.title ?? "")
+        let tip = NSTextField(labelWithString: on ? "Bookmarked" : "Bookmark removed")
+        tip.font = .systemFont(ofSize: 12, weight: .medium)
+        tip.wantsLayer = true
+        tip.drawsBackground = true
+        tip.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.9)
+        tip.translatesAutoresizingMaskIntoConstraints = false
+        guard let root = window?.contentView else { return }
+        root.addSubview(tip)
+        NSLayoutConstraint.activate([tip.centerXAnchor.constraint(equalTo: root.centerXAnchor),
+                                     tip.topAnchor.constraint(equalTo: root.topAnchor, constant: 12)])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { tip.removeFromSuperview() }
+    }
+    @objc func showDownloads() { showPage(downloadsURL, html: Downloads.shared.html()) }
+    @objc func refreshDownloads() {
+        guard let rows = try? String(data: JSONEncoder().encode(Downloads.shared.rows()), encoding: .utf8) else { return }
+        for v in tabs where v.url == downloadsURL {
+            v.evaluateJavaScript("document.getElementById('list').innerHTML = \(rows)")
+        }
+    }
+
+    // MARK: toolbar
+    func button(_ symbol: String, _ tip: String, _ action: Selector) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: self, action: action)
+        b.isBordered = false
+        b.toolTip = tip
+        b.translatesAutoresizingMaskIntoConstraints = false
+        b.widthAnchor.constraint(equalToConstant: 22).isActive = true
+        return b
+    }
+
+    func buildBar(in root: NSView) {
+        bar.material = .hudWindow
+        bar.blendingMode = .withinWindow
+        bar.state = .active
+        bar.translatesAutoresizingMaskIntoConstraints = false
+        bar.alphaValue = 0
+        bar.isHidden = true
+        root.addSubview(bar)
+        NSLayoutConstraint.activate([
+            bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
+            bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
+            bar.topAnchor.constraint(equalTo: root.topAnchor),
+            bar.heightAnchor.constraint(equalToConstant: barHeight),
+        ])
+
+        tabRow.spacing = 4
+        tabRow.menu = tabBarMenu
+        tabRow.translatesAutoresizingMaskIntoConstraints = false
+
+        urlField.placeholderString = "Search or enter address"
+        urlField.bezelStyle = .roundedBezel
+        urlField.font = .systemFont(ofSize: 12)
+        urlField.delegate = self
+        urlField.target = self
+        urlField.action = #selector(go)
+        urlField.translatesAutoresizingMaskIntoConstraints = false
+
+        pinButton = button("pin", "Keep on top", #selector(togglePin))
+        shieldButton = button("shield.lefthalf.filled", "Ad blocker", #selector(toggleSiteAdBlock))
+        let tools = NSStackView(views: [button("xmark", "Close window", #selector(closeWindow)),
+                                        button("chevron.left", "Back", #selector(back)),
+                                        button("chevron.right", "Forward", #selector(forward)),
+                                        button("arrow.clockwise", "Reload", #selector(reload)),
+                                        urlField,
+                                        button("arrow.up.left.and.arrow.down.right", "Fill window with video (⇧⌘F)", #selector(toggleFill)),
+                                        shieldButton,
+                                        button("circle.lefthalf.filled", "Opacity", #selector(toggleOpacity(_:))),
+                                        pinButton])
+        tools.spacing = 6
+        let rows = NSStackView(views: [tabRow, tools])
+        rows.orientation = .vertical
+        rows.alignment = .leading
+        rows.spacing = 5
+        rows.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
+        rows.translatesAutoresizingMaskIntoConstraints = false
+        bar.addSubview(rows)
+        NSLayoutConstraint.activate([
+            rows.leadingAnchor.constraint(equalTo: bar.leadingAnchor), rows.trailingAnchor.constraint(equalTo: bar.trailingAnchor),
+            rows.topAnchor.constraint(equalTo: bar.topAnchor),
+            tabRow.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -20),
+            tools.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -20),
+        ])
+
+        slider.target = self
+        slider.action = #selector(opacityChanged)
+        slider.isContinuous = true
+        slider.translatesAutoresizingMaskIntoConstraints = false
+        let vc = NSViewController()
+        let box = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
+        box.addSubview(slider)
+        NSLayoutConstraint.activate([
+            slider.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
+            slider.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
+            slider.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        vc.view = box
+        popover.contentViewController = vc
+        popover.behavior = .transient
+    }
+
+    // MARK: find
+    func buildFindBar(in root: NSView) {
+        findBar.material = .hudWindow
+        findBar.state = .active
+        findBar.wantsLayer = true
+        findBar.layer?.cornerRadius = 8
+        findBar.isHidden = true
+        findBar.translatesAutoresizingMaskIntoConstraints = false
+        root.addSubview(findBar)
+        findField.placeholderString = "Find on page"
+        findField.font = .systemFont(ofSize: 12)
+        findField.sendsWholeSearchString = false
+        findField.target = self
+        findField.action = #selector(findChanged)
+        findField.delegate = self
+        findStatus.font = .systemFont(ofSize: 11)
+        findStatus.textColor = .secondaryLabelColor
+        let row = NSStackView(views: [findField, findStatus,
+                                      button("chevron.up", "Previous (⇧⌘G)", #selector(findPrevious)),
+                                      button("chevron.down", "Next (⌘G)", #selector(findNext)),
+                                      button("xmark", "Done (Esc)", #selector(closeFind))])
+        row.spacing = 4
+        row.edgeInsets = NSEdgeInsets(top: 5, left: 6, bottom: 5, right: 6)
+        row.translatesAutoresizingMaskIntoConstraints = false
+        findBar.addSubview(row)
+        NSLayoutConstraint.activate([
+            findBar.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10),
+            findBar.topAnchor.constraint(equalTo: root.topAnchor, constant: 10),
+            findField.widthAnchor.constraint(equalToConstant: 180),
+            row.leadingAnchor.constraint(equalTo: findBar.leadingAnchor), row.trailingAnchor.constraint(equalTo: findBar.trailingAnchor),
+            row.topAnchor.constraint(equalTo: findBar.topAnchor), row.bottomAnchor.constraint(equalTo: findBar.bottomAnchor),
+        ])
+    }
+    @objc func showFind() {
+        findBar.isHidden = false
+        window?.makeFirstResponder(findField)
+        findField.currentEditor()?.selectAll(nil)
+    }
+    @objc func closeFind() {
+        findBar.isHidden = true
+        findStatus.stringValue = ""
+        web.evaluateJavaScript("window.getSelection().removeAllRanges()")
+        window?.makeFirstResponder(web)
+    }
+    func find(backwards: Bool) {
+        let q = findField.stringValue
+        guard !q.isEmpty else { findStatus.stringValue = ""; return }
+        let c = WKFindConfiguration()
+        c.backwards = backwards
+        c.wraps = true
+        c.caseSensitive = false
+        web.find(q, configuration: c) { [weak self] r in self?.findStatus.stringValue = r.matchFound ? "" : "Not found" }
+    }
+    @objc func findChanged() { find(backwards: false) }
+    @objc func findNext() { if findBar.isHidden { showFind() } else { find(backwards: false) } }
+    @objc func findPrevious() { if findBar.isHidden { showFind() } else { find(backwards: true) } }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+        guard control === findField else { return false }
+        if sel == #selector(NSResponder.cancelOperation(_:)) { closeFind(); return true }
+        if sel == #selector(NSResponder.insertNewline(_:)) {
+            find(backwards: NSApp.currentEvent?.modifierFlags.contains(.shift) == true); return true
+        }
+        return false
+    }
+
+    // MARK: hover reveal
+    func pollPointer() {
+        guard cover == nil, let w = window, w.isVisible, let v = w.contentView else { return }
+        let p = w.mouseLocationOutsideOfEventStream
+        if v.bounds.contains(p) && w.screen != nil { mouseMovedTo(p) } else { scheduleHide() }
+    }
+    func mouseMovedTo(_ p: NSPoint) {
+        guard let h = window?.contentView?.bounds.height else { return }
+        let fromTop = h - p.y
+        if fromTop <= revealZone || (!bar.isHidden && fromTop <= barHeight) { showBar() } else { scheduleHide() }
+    }
+    func showBar() {
+        hideTimer?.invalidate()
+        guard bar.isHidden || bar.alphaValue < 1 else { return }
+        bar.isHidden = false
+        NSAnimationContext.runAnimationGroup { $0.duration = 0.12; bar.animator().alphaValue = 1 }
+    }
+    func scheduleHide() {
+        guard !bar.isHidden, hideTimer?.isValid != true else { return }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: 0.6, repeats: false) { [weak self] _ in self?.hideBar() }
+    }
+    func hideBar() {
+        let editing = window?.firstResponder === urlField.currentEditor()
+        if editing || popover.isShown { return }
+        NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; bar.animator().alphaValue = 0 },
+                                            completionHandler: { [weak self] in if self?.bar.alphaValue == 0 { self?.bar.isHidden = true } })
+    }
+    func controlTextDidEndEditing(_ n: Notification) {
+        if (n.object as? NSTextField) === urlField { scheduleHide() }
+    }
+    /// Completes a site's name inline from bookmarks and history, Safari-style, while typing forward.
+    var lastTyped = ""
+    func controlTextDidChange(_ n: Notification) {
+        guard (n.object as? NSTextField) === urlField, let ed = urlField.currentEditor() else { return }
+        let typed = urlField.stringValue
+        defer { lastTyped = typed }
+        let atEnd = ed.selectedRange.location == (typed as NSString).length
+        guard atEnd, typed.count > lastTyped.count, let rest = Completion.complete(typed) else { return }
+        urlField.stringValue = typed + rest
+        ed.selectedRange = NSRange(location: (typed as NSString).length, length: (rest as NSString).length)
+    }
+
+    // MARK: actions
+    @objc func vpnChanged() { tabs.forEach { WebRTCGuard.apply(to: $0.configuration.userContentController) } }
+    @objc func adBlockChanged() {
+        tabs.forEach { AdBlock.apply(to: $0.configuration.userContentController, url: $0.url) }
+        updateShield()
+    }
+    func updateShield() {
+        guard !tabs.isEmpty, shieldButton != nil else { return }
+        let on = AdBlock.active(for: web.url), site = AdBlock.site(web.url)
+        shieldButton.image = NSImage(systemSymbolName: on ? "shield.lefthalf.filled" : "shield.slash", accessibilityDescription: "Ad blocker")
+        shieldButton.toolTip = !AdBlock.enabled ? "The ad blocker is off. Click to turn it on."
+            : on ? "Blocking ads\(site.map { " on \($0)" } ?? ""). Click to allow ads on this site, to support it."
+            : "Ads are allowed on \(site ?? "this site"). Click to block them again."
+    }
+    @objc func toggleSiteAdBlock() {
+        if !AdBlock.enabled { AdBlock.enabled = true }
+        else if let s = AdBlock.site(web.url) {
+            // An allowed parent domain covers its subdomains; toggle whichever entry applies.
+            let entry = AdBlock.allowed.first { s == $0 || s.hasSuffix("." + $0) } ?? s
+            AdBlock.toggle(site: entry)
+        } else { NSSound.beep(); return }
+        web.reload()
+    }
+    func showURL() {
+        guard !tabs.isEmpty else { return }
+        updateShield()
+        let u = web.url
+        urlField.stringValue = (u == nil || u?.absoluteString == "about:blank") ? "" : u!.absoluteString
+    }
+    @objc func go() {
+        var s = urlField.stringValue.trimmingCharacters(in: .whitespaces)
+        guard !s.isEmpty else { return }
+        if !s.contains("://"), let known = Completion.url(for: s) {
+            s = known.absoluteString
+        } else if !s.contains("://") {
+            s = (s.contains(".") && !s.contains(" ")) ? "https://" + s
+                : "https://www.google.com/search?q=" + (s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s)
+        }
+        if let u = URL(string: s) { web.load(URLRequest(url: u)) }
+        window?.makeFirstResponder(web)
+        scheduleHide()
+    }
+    @objc func focusAddress() { showBar(); window?.makeFirstResponder(urlField); urlField.currentEditor()?.selectAll(nil) }
+    @objc func back() { web.goBack() }
+    @objc func forward() { web.goForward() }
+    @objc func reload() { web.reload() }
+    @objc func hardReload() { web.reloadFromOrigin() }
+    @objc func zoomIn() { web.pageZoom = min(5, web.pageZoom + 0.1) }
+    @objc func zoomOut() { web.pageZoom = max(0.3, web.pageZoom - 0.1) }
+    @objc func zoomReset() { web.pageZoom = 1 }
+    @objc func toggleFill() { web.evaluateJavaScript("window.__sfwbToggle && window.__sfwbToggle()") }
+    @objc func closeWindow() { window?.performClose(nil) }
+    @objc func toggleOpacity(_ sender: NSButton) {
+        if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY) }
+    }
+    @objc func opacityChanged() { setOpacity(slider.doubleValue) }
+    func setOpacity(_ v: Double) {
+        let v = min(1, max(minOpacity, v))
+        window?.alphaValue = CGFloat(v)
+        slider.doubleValue = v
+        defaults.set(v, forKey: "opacity")
+    }
+    @objc func applyMinOpacity() {
+        slider.minValue = minOpacity
+        setOpacity(Double(window?.alphaValue ?? 1))
+    }
+    // MARK: panic cover
+    var cover: WKWebView?
+    var readyCover: WKWebView?
+    var readyTarget: URL?   // what readyCover was asked to load; its url may differ after redirects
+    var alphaBeforeCover: CGFloat = 1
+    func makeCover(_ url: URL) -> WKWebView {
+        let v = WKWebView(frame: .zero)
+        v.customUserAgent = safariUA
+        if url.isFileURL { v.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent()) } else { v.load(URLRequest(url: url)) }
+        return v
+    }
+    /// "Keep ready": the cover page waits, loaded and hidden, above everything else in the window.
+    @objc func prepareCover() {
+        let want = PanicPrefs.action == .cover && PanicPrefs.keepReady && PanicPrefs.coverKind != .google
+        let url = PanicPrefs.coverTarget
+        if want, readyCover != nil, readyTarget == url { return }
+        if cover == nil || cover !== readyCover { readyCover?.removeFromSuperview() }
+        readyCover = nil
+        readyTarget = nil
+        guard want, let root = window?.contentView else { return }
+        let v = makeCover(url)
+        v.isHidden = true
+        pin(v, in: root)
+        readyCover = v
+        readyTarget = url
+    }
+    /// Covers the window with an unrelated page, fully opaque, leaving the tabs untouched underneath.
+    func showCover(_ url: URL) {
+        guard cover == nil, let root = window?.contentView else { return }
+        let v: WKWebView
+        if let r = readyCover, readyTarget == url {
+            v = r
+            v.isHidden = false
+        } else {
+            v = makeCover(url)
+            pin(v, in: root)
+        }
+        cover = v
+        alphaBeforeCover = window?.alphaValue ?? 1
+        window?.alphaValue = 1
+        bar.isHidden = true
+        findBar.isHidden = true
+        window?.makeFirstResponder(v)
+    }
+    func hideCover() {
+        guard let v = cover else { return }
+        if v === readyCover { v.isHidden = true } else { v.removeFromSuperview() }
+        cover = nil
+        window?.alphaValue = alphaBeforeCover
+        window?.makeFirstResponder(web)
+    }
+    @objc func opacityUp() { setOpacity(slider.doubleValue + 0.1) }
+    @objc func opacityDown() { setOpacity(slider.doubleValue - 0.1) }
+    func updatePin() {
+        let on = window?.level == .floating
+        pinButton.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: on ? "On top" : "Keep on top")
+        pinButton.toolTip = on ? "Stop keeping on top" : "Keep on top"
+    }
+    @objc func togglePin() {
+        let on = window?.level != .floating
+        window?.level = on ? .floating : .normal
+        updatePin()
+        defaults.set(on, forKey: "onTop")
+    }
+
+    // MARK: web delegates
+    func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if let u = webView.url { History.shared.add(url: u, title: webView.title ?? "") }
+        tabsChanged()
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
+                 decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // ⌘-click a link: open it in a background tab.
+        if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
+           let u = action.request.url, let i = tabs.firstIndex(of: webView) {
+            addTab(u, select: false, at: i + 1)
+            decisionHandler(.cancel); return
+        }
+        if action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload {
+            AdBlock.apply(to: webView.configuration.userContentController, url: action.request.url)
+            if webView === web { updateShield() }
+        }
+        decisionHandler(action.shouldPerformDownload ? .download : .allow)
+    }
+    func webView(_ webView: WKWebView, decidePolicyFor response: WKNavigationResponse,
+                 decisionHandler: @escaping (WKNavigationResponsePolicy) -> Void) {
+        let disposition = (response.response as? HTTPURLResponse)?.value(forHTTPHeaderField: "Content-Disposition") ?? ""
+        let attachment = disposition.lowercased().hasPrefix("attachment")
+        decisionHandler(response.isForMainFrame && (attachment || !response.canShowMIMEType) ? .download : .allow)
+    }
+    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
+        Downloads.shared.track(download)
+    }
+    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
+        Downloads.shared.track(download)
+        // A tab opened only for this download has nothing to show: close it, as Safari does.
+        if webView.backForwardList.currentItem == nil, tabs.count > 1, let i = tabs.firstIndex(of: webView) { closeTab(i) }
+    }
+    func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+                 for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
+        // target=_blank and window.open: a new tab next to this one.
+        if let u = navigationAction.request.url, let i = tabs.firstIndex(of: webView) { addTab(u, at: i + 1) }
+        return nil
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+
+    func windowWillClose(_ n: Notification) {
+        hoverTimer?.invalidate()
+        saveSession()
+        tabs.forEach { $0.stopLoading(); $0.removeFromSuperview() }
+        (NSApp.delegate as? AppDelegate)?.controllers.removeAll { $0 === self }
+    }
+}
+
+// MARK: app
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    var controllers: [BrowserController] = []
+    var closedTabs: [URL] = []
+    var panicked = false
+    var current: BrowserController? { (NSApp.keyWindow?.windowController as? BrowserController) ?? controllers.last }
+
+    func applicationDidFinishLaunching(_ n: Notification) {
+        buildMenu()
+        installExtraKeys()
+        PanicHotkey.action = { [weak self] in self?.togglePanic() }
+        PanicHotkey.installHandler()
+        // URLs passed at launch arrive via application(_:open:); restore the last session only if none did.
+        DNSProxy.shared.apply()
+        // Pages open once the ad-blocking rules are in place, so the first page is covered too.
+        // The VPN (when on) is connected first, so no page goes out without it; it gives up after a few seconds.
+        VPN.shared.restart { AdBlock.start {
+            if self.controllers.isEmpty {
+                let urls = (defaults.stringArray(forKey: "lastTabs") ?? []).compactMap(URL.init(string:))
+                self.open(urls.isEmpty ? [URL(string: "https://www.google.com")!] : urls, selected: defaults.integer(forKey: "lastSelected"))
+            }
+            if !defaults.bool(forKey: "importOffered") { Importer.run(firstLaunch: true) }
+            if defaults.bool(forKey: "panicSetUp"), let s = Shortcut.saved { PanicHotkey.register(s) } else { PanicSettingsView.firstLaunch() }
+        } }
+        NSApp.activate(ignoringOtherApps: true)
+    }
+    func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
+    func applicationWillTerminate(_ n: Notification) { VPN.shared.stop() }
+    func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if panicked { togglePanic() }
+        return true
+    }
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let c = current { urls.forEach { c.addTab($0) } } else { open(urls) }
+    }
+    func open(_ urls: [URL], selected: Int = 0) {
+        let c = BrowserController(urls: urls, selected: selected)
+        if let last = controllers.last?.window, let w = c.window {
+            w.setFrameTopLeftPoint(w.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
+        }
+        controllers.append(c)
+        c.showWindow(nil)
+    }
+    @objc func newWindow(_ s: Any?) { open([]) }
+    @objc func showSettings(_ s: Any?) { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
+    @objc func clearHistory() { History.shared.clear() }
+    @objc func importBrowser() { Importer.run(firstLaunch: false) }
+    @objc func importPasswords() { Importer.importCSV() }
+    @objc func exportPasswords() { Importer.exportCSV() }
+
+    /// Panic: what it does is chosen in Settings. Pressing it again undoes the first two actions.
+    @objc func togglePanic() {
+        if panicked {
+            panicked = false
+            for c in controllers {
+                c.tabs.forEach { $0.setAllMediaPlaybackSuspended(false, completionHandler: nil) }
+                c.hideCover()
+                c.window?.deminiaturize(nil)
+            }
+            NSApp.activate(ignoringOtherApps: true)
+            return
+        }
+        switch PanicPrefs.action {
+        case .quit:
+            VPN.shared.stop()
+            exit(0)   // at once: no window animations, no prompts
+        case .minimize, .cover:
+            panicked = true
+            for c in controllers {
+                c.tabs.forEach { $0.pauseAllMediaPlayback(completionHandler: nil); $0.setAllMediaPlaybackSuspended(true, completionHandler: nil) }
+                if PanicPrefs.action == .cover { c.showCover(PanicPrefs.coverTarget) } else { c.window?.miniaturize(nil) }
+            }
+        }
+    }
+
+    /// Chrome's function-key and Page Up/Down shortcuts, which menus can't hold as second key equivalents.
+    func installExtraKeys() {
+        NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
+            guard let c = self?.current, NSApp.modalWindow == nil else { return e }
+            let m = e.modifierFlags.intersection(Shortcut.mask)
+            switch (e.keyCode, m) {
+            case (96, []): c.reload()                                   // F5
+            case (96, [.shift]), (96, [.control]): c.hardReload()       // ⇧F5, ⌃F5
+            case (99, []): c.findNext()                                 // F3
+            case (99, [.shift]): c.findPrevious()                       // ⇧F3
+            case (97, []): c.focusAddress()                             // F6
+            case (103, []): c.window?.toggleFullScreen(nil)             // F11
+            case (121, [.control]): c.nextTab()                         // ⌃Page Down
+            case (116, [.control]): c.previousTab()                     // ⌃Page Up
+            default: return e
+            }
+            return nil
+        }
+    }
+
+    // Windows Chrome's shortcut set, with ⌘ in place of Ctrl.
+    func buildMenu() {
+        let main = NSMenu()
+        func sub(_ title: String, _ items: [NSMenuItem]) {
+            let m = NSMenu(title: title); items.forEach(m.addItem)
+            let it = NSMenuItem(); it.submenu = m; main.addItem(it)
+        }
+        func item(_ t: String, _ a: Selector, _ k: String, _ mods: NSEvent.ModifierFlags = .command, target: AnyObject? = nil, tag: Int = 0) -> NSMenuItem {
+            let i = NSMenuItem(title: t, action: a, keyEquivalent: k); i.keyEquivalentModifierMask = mods; i.target = target; i.tag = tag; return i
+        }
+        let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        typealias B = BrowserController
+        sub(appName, [item("Settings…", #selector(showSettings(_:)), ",", target: self),
+                      item("Panic: Pause and Hide", #selector(togglePanic), "", target: self),
+                      .separator(),
+                      item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h", [.command, .option]),
+                      item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q")])
+        sub("File", [item("New Tab", #selector(B.newTab), "t"),
+                     item("New Window", #selector(newWindow(_:)), "n", target: self),
+                     item("Reopen Closed Tab", #selector(B.reopenClosedTab), "t", [.command, .shift]),
+                     item("Open Location", #selector(B.focusAddress), "l"),
+                     .separator(),
+                     item("Close Tab", #selector(B.closeCurrentTab), "w"),
+                     item("Close Window", #selector(NSWindow.performClose(_:)), "w", [.command, .shift]),
+                     .separator(),
+                     item("Import from Another Browser…", #selector(importBrowser), "", target: self),
+                     item("Import Passwords from CSV…", #selector(importPasswords), "", target: self),
+                     item("Export Passwords to CSV…", #selector(exportPasswords), "", target: self)])
+        sub("Edit", [item("Undo", Selector(("undo:")), "z"), item("Redo", Selector(("redo:")), "z", [.command, .shift]),
+                     .separator(),
+                     item("Cut", #selector(NSText.cut(_:)), "x"), item("Copy", #selector(NSText.copy(_:)), "c"),
+                     item("Paste", #selector(NSText.paste(_:)), "v"), item("Select All", #selector(NSText.selectAll(_:)), "a"),
+                     .separator(),
+                     item("Find…", #selector(B.showFind), "f"),
+                     item("Find Next", #selector(B.findNext), "g"),
+                     item("Find Previous", #selector(B.findPrevious), "g", [.command, .shift])])
+        sub("View", [item("Reload", #selector(B.reload), "r"),
+                     item("Reload Ignoring Cache", #selector(B.hardReload), "r", [.command, .shift]),
+                     .separator(),
+                     item("Zoom In", #selector(B.zoomIn), "="),
+                     item("Zoom Out", #selector(B.zoomOut), "-"),
+                     item("Actual Size", #selector(B.zoomReset), "0"),
+                     .separator(),
+                     item("Fill Window with Video", #selector(B.toggleFill), "f", [.command, .shift]),
+                     item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
+                     .separator(),
+                     item("More Opaque", #selector(B.opacityUp), up, [.command, .option]),
+                     item("More Transparent", #selector(B.opacityDown), down, [.command, .option]),
+                     item("Keep on Top", #selector(B.togglePin), "t", [.command, .option])])
+        sub("Bookmarks", [item("Bookmark This Page", #selector(B.toggleBookmark), "d"),
+                          item("Show Bookmarks", #selector(B.showBookmarks), "o", [.command, .shift])])
+        sub("History", [item("Show History", #selector(B.showHistory), "h"),
+                        item("Downloads", #selector(B.showDownloads), "j"),
+                        item("Back", #selector(B.back), "["),
+                        item("Forward", #selector(B.forward), "]"),
+                        .separator(),
+                        item("Clear History", #selector(clearHistory), "", target: self)])
+        sub("Tabs", [item("Next Tab", #selector(B.nextTab), "\t", .control),
+                     item("Previous Tab", #selector(B.previousTab), "\t", [.control, .shift]),
+                     item("Next Tab", #selector(B.nextTab), "]", [.command, .shift]),
+                     item("Previous Tab", #selector(B.previousTab), "[", [.command, .shift])]
+                     + (1...9).map { item($0 == 9 ? "Last Tab" : "Tab \($0)", #selector(B.selectTabNumber(_:)), "\($0)", tag: $0) })
+        NSApp.mainMenu = main
+    }
+}
+
+let app = NSApplication.shared
+let delegate = AppDelegate()
+app.delegate = delegate
+app.setActivationPolicy(.regular)
+app.run()

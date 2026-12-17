@@ -1,0 +1,920 @@
+// SFW Browser (SFWB) for Windows and Linux: a minimal browser. Only the page is visible; hover the top edge for
+// tabs and the toolbar. The window's opacity is adjustable, it can stay on top, and a global panic shortcut
+// pauses and hides everything. The macOS version (../*.swift) is the reference for how everything behaves.
+const { app, BaseWindow, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session, screen, globalShortcut,
+  shell, dialog, safeStorage, clipboard, webContents: allWebContents } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
+const lib = require('./lib');
+const importer = require('./import');
+const adblock = require('./adblock');
+const vpn = require('./vpn');
+
+if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
+protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true } }]);
+// Look like Chrome: some sites treat unknown browsers worse.
+app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|SFWBrowser|sfw-browser)\/\S+/g, '');
+
+const isMac = process.platform === 'darwin';
+const PRELOAD = path.join(__dirname, 'preload.js');
+const HOME = 'https://www.google.com';
+const BAR_HEIGHT = 62, REVEAL_ZONE = 6;
+const BLANK = 'data:text/html,<body style="background:%23000">';
+// Linux: under Wayland a window can't read the pointer, move itself or stay on top; XWayland can.
+if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
+// WebRTC would otherwise send UDP around the VPN and show sites the real address.
+app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
+const script = name => fs.readFileSync(path.join(__dirname, 'inject', name), 'utf8');
+const SCRIPTS = { fill: script('fill.js'), login: script('login.js'), adskip: script('adskip.js') };
+
+// MARK: storage (JSON files in the user data folder)
+
+const file = name => path.join(app.getPath('userData'), name);
+function load(name, fallback) {
+  try { return JSON.parse(fs.readFileSync(file(name), 'utf8')); } catch { return fallback; }
+}
+const timers = {};
+function writeNow(name) {
+  clearTimeout(timers[name]);
+  delete timers[name];
+  writeFileSafe(file(name + '.json'), JSON.stringify(store[name]));
+}
+/** Writes through a temporary file, so a crash never leaves half a file. On Windows the rename can fail for a moment
+ *  while an antivirus or the search indexer has the file open: then it writes the file in place. Never throws. */
+function writeFileSafe(f, data, mode) {
+  try {
+    fs.writeFileSync(f + '.tmp', data, mode ? { mode } : undefined);
+    try { fs.renameSync(f + '.tmp', f); } catch { fs.writeFileSync(f, data, mode ? { mode } : undefined); fs.rmSync(f + '.tmp', { force: true }); }
+  } catch (e) { console.error('could not save', f, e.message); }
+}
+/** Saves a store a moment later, so bursts of changes become one write. */
+function dirty(name) {
+  if (!timers[name]) timers[name] = setTimeout(() => writeNow(name), 400);
+}
+function flush() { for (const name of Object.keys(timers)) writeNow(name); }
+let store, S;   // S: settings
+
+// Passwords: one list, encrypted with the system's key store (DPAPI on Windows, the keyring on Linux).
+const passwords = {
+  list() {
+    // Only a missing file means no passwords. Anything else (the key store locked or changed) throws, so a save can't
+    // overwrite the passwords it couldn't read.
+    let raw;
+    try { raw = fs.readFileSync(file('passwords.bin')); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+    return JSON.parse(safeStorage.decryptString(raw));
+  },
+  write(list) {
+    if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) {
+      throw new Error("There's no system key store to encrypt passwords with (on Linux: GNOME Keyring or KWallet).");
+    }
+    writeFileSafe(file('passwords.bin'), safeStorage.encryptString(JSON.stringify(list)), 0o600);
+  },
+  /** Adds or updates logins; returns how many were saved. */
+  save(logins) {
+    const list = this.list();
+    let n = 0;
+    for (const l of logins) {
+      const host = lib.passwordHost(l.url);
+      if (!host || !l.password) continue;
+      const have = list.find(x => x.host === host && x.username === l.username);
+      if (have) have.password = l.password; else list.push({ host, username: l.username, password: l.password });
+      n++;
+    }
+    this.write(list);
+    return n;
+  },
+  accounts: host => { try { return passwords.list().filter(x => x.host === host).map(x => x.username).sort(); } catch { return []; } },
+  password: (host, user) => { try { return passwords.list().find(x => x.host === host && x.username === user)?.password ?? null; } catch { return null; } },
+};
+
+function addHistory(url, title) {
+  if (!/^https?:/.test(url)) return;
+  const h = store.history, last = h[h.length - 1];
+  if (last && last.url === url) last.title = title;
+  else {
+    h.push({ url, title, date: Date.now() });
+    if (h.length > 5000) h.splice(0, h.length - 5000);
+  }
+  dirty('history');
+}
+const candidates = () => store.bookmarks.map(b => b.url).concat(store.history.map(h => h.url).reverse());
+
+// MARK: downloads
+
+const downloads = [];
+let downloadsTimer = null;
+function downloadsChanged() {
+  if (downloadsTimer) return;
+  downloadsTimer = setTimeout(() => {
+    downloadsTimer = null;
+    for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://downloads')) wc.send('sfwb:downloads', downloadList());
+  }, 300);
+}
+const downloadList = () => downloads.map(d => ({ name: d.name, state: d.state, progress: d.total ? d.received / d.total : 0 }));
+function uniquePath(dir, name) {
+  const ext = path.extname(name), base = path.basename(name, ext);
+  let p = path.join(dir, name);
+  for (let n = 1; fs.existsSync(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
+  return p;
+}
+function onDownload(_e, item, wc) {
+  const dest = uniquePath(app.getPath('downloads'), item.getFilename());
+  item.setSavePath(dest);
+  const d = { name: path.basename(dest), path: dest, state: 'Downloading', received: 0, total: item.getTotalBytes() };
+  downloads.push(d);
+  item.on('updated', () => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); downloadsChanged(); });
+  item.once('done', (_, state) => { d.state = { completed: 'Done', cancelled: 'Cancelled' }[state] || 'Failed'; downloadsChanged(); });
+  downloadsChanged();
+  // A tab opened only for this download has nothing to show: close it.
+  const w = owner.get(wc);
+  if (w && w.tabs.length > 1 && ['', 'about:blank'].includes(wc.getURL())) {
+    const t = w.tabs.find(t => t.webContents === wc);
+    if (t) setImmediate(() => w.closeTab(w.tabs.indexOf(t)));
+  }
+}
+
+// MARK: windows
+
+const wins = new Set();
+const owner = new WeakMap();   // webContents -> Win
+const closedTabs = [];
+let panicked = false;
+const hiddenByPanic = [];
+let lastWin = null;
+
+function viewFor(url, transparent) {
+  const v = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, nodeIntegrationInSubFrames: true } });
+  if (transparent) v.setBackgroundColor('#00000000');
+  if (url) v.webContents.loadURL(url);
+  return v;
+}
+
+/** Restores saved bounds only when they're still on a screen. */
+function savedBounds() {
+  const b = S.bounds;
+  if (!b) return { width: 960, height: 620 };
+  const a = screen.getDisplayMatching(b).workArea;
+  const overlap = Math.min(b.x + b.width, a.x + a.width) - Math.max(b.x, a.x) > 50 && Math.min(b.y + b.height, a.y + a.height) - Math.max(b.y, a.y) > 50;
+  return overlap ? b : { width: b.width, height: b.height };
+}
+
+class Win {
+  constructor(urls, selected = 0) {
+    const bounds = lastWin && wins.size ? { ...lastWin.win.getBounds(), x: lastWin.win.getBounds().x + 24, y: lastWin.win.getBounds().y + 24 } : savedBounds();
+    this.win = new BaseWindow({ ...bounds, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
+    this.tabs = [];
+    this.current = 0;
+    this.barShown = false;
+    this.barBusy = false;
+    this.barHeight = BAR_HEIGHT;
+    this.cover = this.readyCover = null;
+    this.bar = viewFor('sfwb://bar', true);
+    this.find = viewFor('sfwb://find', true);
+    for (const v of [this.bar, this.find]) {
+      owner.set(v.webContents, this);
+      v.webContents.on('before-input-event', (e, i) => this.key(e, i));
+      v.setVisible(false);
+      this.win.contentView.addChildView(v);
+    }
+    for (const u of urls.length ? urls : [null]) this.addTab(u, false);
+    this.select(Math.min(Math.max(0, selected), this.tabs.length - 1));
+
+    this.setOpacity(S.opacity ?? 1);
+    this.win.setAlwaysOnTop(!!S.onTop, 'floating');
+    this.win.on('resize', () => this.layout());
+    const saveBounds = () => { if (!this.win.isFullScreen() && !this.win.isMinimized() && !this.win.isMaximized()) { S.bounds = this.win.getBounds(); dirty('settings'); } };
+    this.win.on('resized', saveBounds);
+    this.win.on('moved', saveBounds);
+    this.win.on('focus', () => { lastWin = this; });
+    // Restoring a window that panic minimized brings everything back, as the shortcut would.
+    this.win.on('restore', () => { if (panicked) togglePanic(); });
+    this.win.on('closed', () => this.closed());
+    // Windows: a right-click on the toolbar's drag area shows the tab bar menu, not the system one.
+    this.win.on('system-context-menu', e => { e.preventDefault(); this.tabMenu(); });
+    // Poll the pointer: works while another app is active, where mouse events don't arrive.
+    this.timer = setInterval(() => this.poll(), 80);
+    wins.add(this);
+    lastWin = this;
+    this.prepareCover();
+    this.layout();
+    this.win.show();
+  }
+
+  get tab() { return this.tabs[this.current]; }
+  get wc() { return this.tab.webContents; }
+
+  layout() {
+    const { width: w, height: h } = this.win.getContentBounds();
+    const full = { x: 0, y: 0, width: w, height: h };
+    this.shown?.setBounds(full);
+    this.bar.setBounds({ x: 0, y: 0, width: w, height: this.barHeight });
+    this.find.setBounds({ x: Math.max(0, w - 350), y: 10, width: Math.min(340, w), height: 44 });
+    this.cover?.setBounds(full);
+    this.readyCover?.setBounds(full);
+  }
+
+  // MARK: tabs
+  addTab(url, select = true, index = this.tabs.length) {
+    const v = viewFor(null);
+    const wc = v.webContents;
+    owner.set(wc, this);
+    this.tabs.splice(index, 0, v);
+    if (index <= this.current && this.tabs.length > 1) this.current++;
+    wc.on('before-input-event', (e, i) => this.key(e, i));
+    // Pages that failed while the VPN was connecting load again once it's up (see app.whenReady).
+    wc.on('did-fail-load', (_e, code, _d, url, main) => { if (main && code !== -3) wc.failedLoad = url; });
+    wc.on('did-finish-load', () => { wc.failedLoad = null; });
+    // target=_blank and window.open: a new tab next to this one; Ctrl+click and middle-click: in the background.
+    // Websites can't open the browser's own pages.
+    const internal = u => u.startsWith('sfwb:') && !wc.getURL().startsWith('sfwb:');
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1);
+      return { action: 'deny' };
+    });
+    wc.on('will-navigate', (e, u) => { if (internal(u)) e.preventDefault(); });
+    wc.on('will-redirect', (e, u) => { if (internal(u)) e.preventDefault(); });
+    wc.on('did-navigate', (_e, u) => { addHistory(u, wc.getTitle()); this.changed(v); });
+    wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { addHistory(u, wc.getTitle()); this.changed(v); } });
+    wc.on('page-title-updated', (_e, title) => { addHistory(wc.getURL(), title); this.changed(v); });
+    wc.on('found-in-page', (_e, r) => this.find.webContents.send('sfwb:found', r));
+    wc.on('render-process-gone', (_e, d) => { if (d.reason === 'crashed') wc.reload(); });
+    wc.on('context-menu', (_e, p) => this.pageMenu(v, p));
+    if (url) wc.loadURL(url);
+    if (select) this.select(index); else this.pushState();
+    return v;
+  }
+
+  select(i) {
+    if (!this.tabs[i]) return;
+    if (this.shown) this.win.contentView.removeChildView(this.shown);
+    this.current = i;
+    this.shown = this.tab;
+    this.win.contentView.addChildView(this.shown, 0);   // below the toolbar and covers
+    this.layout();
+    this.pushState();
+    if (['', 'about:blank'].includes(this.wc.getURL()) && !this.wc.isLoading()) this.focusAddress(); else this.wc.focus();
+  }
+
+  closeTab(i) {
+    const v = this.tabs[i];
+    if (!v) return;
+    const u = v.webContents.getURL();
+    if (/^https?:/.test(u)) closedTabs.push(u);
+    if (v === this.shown) { this.win.contentView.removeChildView(v); this.shown = null; }
+    this.tabs.splice(i, 1);
+    v.webContents.close();
+    if (!this.tabs.length) { this.saveSession(); this.win.close(); return; }
+    if (i < this.current) this.current--;
+    else if (i === this.current) { this.current = Math.min(i, this.tabs.length - 1); this.select(this.current); return; }
+    this.pushState();
+  }
+
+  changed(v) {
+    if (v === this.tab) this.pushState(); else this.pushTabs();
+  }
+
+  saveSession() {
+    // Web pages only; the selected index counts among those.
+    const keep = this.tabs.map(t => /^https?:/.test(t.webContents.getURL()));
+    S.lastTabs = this.tabs.filter((_, i) => keep[i]).map(t => t.webContents.getURL());
+    S.lastSelected = keep.slice(0, this.current).filter(Boolean).length;
+    dirty('settings');
+  }
+
+  tabTitle(t) {
+    const wc = t.webContents, url = wc.getURL(), title = wc.getTitle();
+    return title && title !== url && title !== 'about:blank' ? title : lib.site(url) || (url.startsWith('sfwb:') ? url : 'New Tab');
+  }
+
+  pushTabs() {
+    this.bar.webContents.send('sfwb:tabs', { tabs: this.tabs.map(t => this.tabTitle(t)), current: this.current });
+    this.saveSession();
+  }
+
+  /** Everything the toolbar shows. */
+  pushState() {
+    if (!this.tab) return;
+    const url = this.wc.getURL();
+    const site = lib.site(url);
+    const on = adblock.activeFor(url);
+    const enabled = S.adblock ?? true;
+    this.bar.webContents.send('sfwb:state', {
+      url: url === 'about:blank' ? '' : url,
+      shield: { on, tip: !enabled ? 'The ad blocker is off. Click to turn it on.'
+        : on ? `Blocking ads${site ? ' on ' + site : ''}. Click to allow ads on this site, to support it.`
+          : `Ads are allowed on ${site || 'this site'}. Click to block them again.` },
+      opacity: this.win.getOpacity(), minOpacity: S.minOpacity ?? 0.5, onTop: this.win.isAlwaysOnTop(),
+    });
+    this.pushTabs();
+  }
+
+  tabMenu() {
+    const t = [
+      { label: 'New Tab', click: () => this.newTab() },
+      { label: 'Reopen Closed Tab', enabled: closedTabs.length > 0, click: () => this.reopenTab() },
+      { type: 'separator' },
+      { label: 'History', click: () => this.showPage('history') },
+      { label: 'Bookmarks', click: () => this.showPage('bookmarks') },
+      { label: 'Downloads', click: () => this.showPage('downloads') },
+      { label: 'Find on Page', click: () => this.showFind() },
+      { type: 'separator' },
+      { label: 'Import from Another Browser…', click: () => openImport(false) },
+      { label: 'Import Passwords from CSV…', click: () => importCSV(this.win) },
+      { label: 'Export Passwords to CSV…', click: () => exportCSV(this.win) },
+      { type: 'separator' },
+      { label: 'Settings…', click: () => openSettings(false) },
+    ];
+    this.menuOpen = true;
+    Menu.buildFromTemplate(t).popup({ window: this.win, callback: () => { this.menuOpen = false; } });
+  }
+
+  pageMenu(v, p) {
+    const wc = v.webContents, t = [];
+    if (p.linkURL) {
+      if (!p.linkURL.startsWith('sfwb:') || wc.getURL().startsWith('sfwb:')) t.push({ label: 'Open Link in New Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1) });
+      t.push(
+        { label: 'Copy Link Address', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
+    }
+    if (p.mediaType === 'image') t.push({ label: 'Copy Image', click: () => wc.copyImageAt(p.x, p.y) }, { type: 'separator' });
+    if (p.isEditable) t.push({ role: 'cut' }, { role: 'copy' }, { role: 'paste' }, { role: 'selectAll' }, { type: 'separator' });
+    else if (p.selectionText) t.push({ role: 'copy' }, { type: 'separator' });
+    t.push({ label: 'Back', enabled: wc.navigationHistory.canGoBack(), click: () => wc.navigationHistory.goBack() },
+      { label: 'Forward', enabled: wc.navigationHistory.canGoForward(), click: () => wc.navigationHistory.goForward() },
+      { label: 'Reload', click: () => wc.reload() });
+    Menu.buildFromTemplate(t).popup({ window: this.win });
+  }
+
+  newTab() { this.addTab(null, true, this.current + 1); }
+  reopenTab() { const u = closedTabs.pop(); if (u) this.addTab(u, true, this.current + 1); }
+  nextTab(d = 1) { this.select((this.current + d + this.tabs.length) % this.tabs.length); }
+
+  showPage(name) {
+    const i = this.tabs.findIndex(t => t.webContents.getURL().startsWith(`sfwb://${name}`));
+    if (i >= 0) { this.select(i); this.wc.reload(); } else this.addTab(`sfwb://${name}`, true, this.current + 1);
+  }
+
+  toggleBookmark() {
+    const url = this.wc.getURL();
+    if (!/^https?:/.test(url)) { shell.beep(); return; }
+    const i = store.bookmarks.findIndex(b => b.url === url);
+    if (i >= 0) store.bookmarks.splice(i, 1);
+    else store.bookmarks.push({ title: this.wc.getTitle() || url, url, folder: '', date: Date.now() });
+    dirty('bookmarks');
+    this.showBar();
+    this.bar.webContents.send('sfwb:toast', i >= 0 ? 'Bookmark removed' : 'Bookmarked');
+  }
+
+  // MARK: toolbar
+  go(text) {
+    const url = lib.toURL(text, candidates());
+    if (!url) return;
+    this.wc.loadURL(url);
+    this.wc.focus();
+  }
+
+  focusAddress() {
+    this.showBar();
+    this.bar.webContents.focus();
+    this.bar.webContents.send('sfwb:focusAddress');
+  }
+
+  toggleShield() {
+    const site = lib.site(this.wc.getURL());
+    if (!(S.adblock ?? true)) S.adblock = true;
+    else if (site) {
+      const entry = lib.allowedEntry(site, S.adblockAllow || []) || site;
+      const list = S.adblockAllow || [];
+      S.adblockAllow = list.includes(entry) ? list.filter(x => x !== entry) : [...list, entry].sort();
+    } else { shell.beep(); return; }
+    dirty('settings');
+    adChanged();
+    this.wc.reload();
+  }
+
+  setOpacity(v) {
+    v = Math.min(1, Math.max(S.minOpacity ?? 0.5, v));
+    this.win.setOpacity(v);   // no effect on Linux
+    S.opacity = v;
+    dirty('settings');
+  }
+
+  togglePin() {
+    const on = !this.win.isAlwaysOnTop();
+    this.win.setAlwaysOnTop(on, 'floating');
+    S.onTop = on;
+    dirty('settings');
+    this.pushState();
+  }
+
+  zoom(d) {
+    this.wc.setZoomFactor(d ? Math.min(5, Math.max(0.3, this.wc.getZoomFactor() + d)) : 1);
+  }
+
+  toggleFill() {
+    this.wc.executeJavaScript('window.__sfwbToggle && window.__sfwbToggle()', true).catch(() => {});
+  }
+
+  // MARK: find
+  showFind() {
+    this.find.setVisible(true);
+    this.win.contentView.addChildView(this.find);
+    this.find.webContents.focus();
+    this.find.webContents.send('sfwb:focusFind');
+  }
+  findText(text, forward = true, again = false) {
+    this.lastFind = text;
+    if (!text) { this.wc.stopFindInPage('clearSelection'); this.find.webContents.send('sfwb:found', null); return; }
+    this.wc.findInPage(text, { forward, findNext: !again });
+  }
+  findAgain(forward) {
+    if (!this.find.getVisible() || !this.lastFind) this.showFind(); else this.findText(this.lastFind, forward, true);
+  }
+  closeFind() {
+    this.find.setVisible(false);
+    this.wc.stopFindInPage('clearSelection');
+    this.wc.focus();
+  }
+
+  // MARK: hover reveal
+  poll() {
+    if (this.cover || this.win.isMinimized() || !this.win.isVisible()) return;
+    const p = screen.getCursorScreenPoint(), b = this.win.getContentBounds();
+    const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
+    const fromTop = p.y - b.y;
+    if (inside && (fromTop <= REVEAL_ZONE || (this.barShown && fromTop <= this.barHeight))) this.showBar(); else this.scheduleHide();
+  }
+  showBar() {
+    clearTimeout(this.hideTimer);
+    this.hideTimer = null;
+    if (this.barShown || this.cover) return;
+    this.barShown = true;
+    this.bar.setVisible(true);
+    this.win.contentView.addChildView(this.bar);   // to the top
+    if (this.find.getVisible()) this.win.contentView.addChildView(this.find);
+    this.bar.webContents.send('sfwb:shown');
+  }
+  scheduleHide() {
+    if (!this.barShown || this.hideTimer) return;
+    this.hideTimer = setTimeout(() => { this.hideTimer = null; this.hideBar(); }, 600);
+  }
+  hideBar() {
+    if (this.barBusy || this.menuOpen) return;
+    const hadFocus = this.bar.webContents.isFocused();
+    this.barShown = false;
+    this.bar.setVisible(false);
+    this.win.contentView.removeChildView(this.bar);   // a hidden view's drag area could still move the window on Windows
+    if (hadFocus) this.wc.focus();
+  }
+  barState({ busy, height }) {
+    this.barBusy = !!busy;
+    const h = Math.max(BAR_HEIGHT, Math.min(200, Number(height) || BAR_HEIGHT));
+    if (h !== this.barHeight) { this.barHeight = h; this.layout(); }
+  }
+
+  // MARK: panic cover
+  coverView(url) {
+    const v = new WebContentsView({ webPreferences: { sandbox: true } });
+    v.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    v.webContents.setAudioMuted(true);   // a ready cover loads hidden: no sound until it's shown
+    v.webContents.loadURL(url);
+    this.win.contentView.addChildView(v);
+    const { width, height } = this.win.getContentBounds();
+    v.setBounds({ x: 0, y: 0, width, height });
+    return v;
+  }
+  /** "Keep ready": the cover page waits, loaded and hidden, above everything else in the window. */
+  prepareCover() {
+    const want = S.panicAction === 'cover' && (S.keepReady ?? true) && ['site', 'file'].includes(S.coverKind);
+    const url = coverTarget();
+    if (want && this.readyCover && this.readyTarget === url) return;
+    if (this.readyCover && this.readyCover !== this.cover) { this.win.contentView.removeChildView(this.readyCover); this.readyCover.webContents.close(); }
+    this.readyCover = this.readyTarget = null;
+    if (!want) return;
+    this.readyCover = this.coverView(url);
+    this.readyCover.setVisible(false);
+    this.readyTarget = url;
+  }
+  /** Covers the window with an unrelated page, fully opaque, leaving the tabs untouched underneath. */
+  showCover(url) {
+    if (this.cover) return;
+    const v = this.readyCover && this.readyTarget === url ? this.readyCover : this.coverView(url);
+    v.setVisible(true);
+    this.win.contentView.addChildView(v);
+    this.cover = v;
+    this.opacityBeforeCover = this.win.getOpacity();
+    this.win.setOpacity(1);
+    this.barShown = false;
+    this.bar.setVisible(false);
+    this.win.contentView.removeChildView(this.bar);
+    this.find.setVisible(false);
+    v.webContents.setAudioMuted(false);
+    v.webContents.focus();
+  }
+  hideCover() {
+    const v = this.cover;
+    if (!v) return;
+    if (v === this.readyCover) v.setVisible(false);
+    else { this.win.contentView.removeChildView(v); v.webContents.close(); }
+    this.cover = null;
+    this.win.setOpacity(this.opacityBeforeCover ?? 1);
+    this.wc.focus();
+  }
+
+  // MARK: keys (Chrome's Windows shortcut set). Run for every view, so they work while a page has focus.
+  key(e, i) {
+    if (i.type !== 'keyDown') return;
+    const ctrl = i.control || (isMac && i.meta), k = i.key.length === 1 ? i.key.toLowerCase() : i.key, sh = i.shift;
+    let f = null;
+    if (ctrl && !i.alt) {
+      f = {
+        t: () => sh ? this.reopenTab() : this.newTab(),
+        n: () => !sh && new Win([]),
+        w: () => sh ? this.win.close() : this.closeTab(this.current),
+        l: () => this.focusAddress(),
+        r: () => sh ? this.wc.reloadIgnoringCache() : this.wc.reload(),
+        f: () => sh ? this.toggleFill() : this.showFind(),
+        g: () => this.findAgain(!sh),
+        h: () => this.showPage('history'),
+        j: () => this.showPage('downloads'),
+        d: () => this.toggleBookmark(),
+        o: () => sh && this.showPage('bookmarks'),
+        Tab: () => this.nextTab(sh ? -1 : 1),
+        PageDown: () => this.nextTab(1),
+        PageUp: () => this.nextTab(-1),
+        '=': () => this.zoom(0.1), '+': () => this.zoom(0.1), '-': () => this.zoom(-0.1), _: () => this.zoom(-0.1), 0: () => this.zoom(0),
+        ',': () => openSettings(false),
+        F5: () => this.wc.reloadIgnoringCache(),
+      }[k];
+      if (!f && /^[1-9]$/.test(k) && !sh) f = () => this.select(k === '9' ? this.tabs.length - 1 : Number(k) - 1);
+    } else if (i.alt && !ctrl && !sh) {
+      f = { ArrowLeft: () => this.wc.navigationHistory.goBack(), ArrowRight: () => this.wc.navigationHistory.goForward() }[k];
+    } else if (!ctrl && !i.alt) {
+      f = {
+        F5: () => sh ? this.wc.reloadIgnoringCache() : this.wc.reload(),
+        F3: () => this.findAgain(!sh),
+        F6: () => !sh && this.focusAddress(),
+        F11: () => !sh && this.win.setFullScreen(!this.win.isFullScreen()),
+      }[k];
+    }
+    if (f) { e.preventDefault(); f(); }
+  }
+
+  closed() {
+    clearInterval(this.timer);
+    clearTimeout(this.hideTimer);
+    for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
+    wins.delete(this);
+    if (lastWin === this) lastWin = [...wins].pop() || null;
+  }
+}
+
+/** The page the panic cover shows, falling back to Google when the chosen site or file isn't set. */
+function coverTarget() {
+  if (S.coverKind === 'site' && /^https?:\/\/\S+/i.test(S.coverSite || '')) return S.coverSite;
+  if (S.coverKind === 'file' && S.coverFile && fs.existsSync(S.coverFile)) return pathToFileURL(S.coverFile).href;
+  return HOME;
+}
+
+function adChanged() {
+  for (const w of wins) w.pushState();
+  for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://settings')) wc.send('sfwb:settings');
+}
+
+// MARK: panic
+
+function pauseMedia(wc) {
+  for (const f of wc.mainFrame.framesInSubtree) {
+    f.executeJavaScript("document.querySelectorAll('video, audio').forEach(m => m.pause())").catch(() => {});
+  }
+}
+
+/** Panic: what it does is chosen in Settings. Pressing it again undoes the first two actions. */
+function togglePanic() {
+  if (panicked) {
+    panicked = false;
+    for (const w of wins) {
+      for (const t of w.tabs) t.webContents.setAudioMuted(false);
+      w.hideCover();
+      if (w.win.isMinimized()) w.win.restore();
+    }
+    for (const p of hiddenByPanic.splice(0)) if (!p.isDestroyed()) p.show();
+    lastWin?.win.focus();
+    return;
+  }
+  const action = S.panicAction || 'minimize';
+  if (action === 'quit') { try { vpn.stop(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
+  panicked = true;
+  for (const w of wins) {
+    for (const t of w.tabs) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
+    if (action === 'cover') w.showCover(coverTarget());
+    else {
+      // Blank the window first: Windows keeps the last picture for Alt+Tab and the taskbar preview.
+      w.showCover(BLANK);
+      setTimeout(() => w.win.minimize(), 60);
+    }
+  }
+  for (const p of BrowserWindow.getAllWindows()) if (p.isVisible() && ![...wins].some(w => w.win === p)) { p.hide(); hiddenByPanic.push(p); }   // Settings, Import
+}
+
+function registerPanic() {
+  globalShortcut.unregisterAll();
+  try { return !!S.panicShortcut && globalShortcut.register(S.panicShortcut, togglePanic); } catch { return false; }
+}
+
+/** Why a shortcut can't be used, or null when it's free. Call with the browser's own hotkey unregistered. */
+function panicConflict(accel) {
+  if (!lib.panicKeyOK(accel)) return 'not allowed: use Ctrl or Alt with it, or an F-key';
+  if (lib.APP_SHORTCUTS.includes(accel)) return 'used by SFW Browser';
+  try {
+    if (!globalShortcut.register(accel, () => {})) return 'used by another app';
+    globalShortcut.unregister(accel);
+    return null;
+  } catch { return 'not a valid shortcut'; }
+}
+
+// MARK: settings, import and the other windows with the browser's own pages
+
+const pageWindows = {};
+function openPageWindow(name, url, opts) {
+  if (pageWindows[name] && !pageWindows[name].isDestroyed()) { pageWindows[name].focus(); return pageWindows[name]; }
+  const w = new BrowserWindow({ width: 600, height: 640, title: 'SFW Browser', autoHideMenuBar: true, ...opts,
+    webPreferences: { preload: PRELOAD, sandbox: true } });
+  w.setMenu(null);
+  w.loadURL(url);
+  pageWindows[name] = w;
+  return w;
+}
+function openSettings(first) {
+  const w = openPageWindow('settings', `sfwb://settings${first ? '?first=1' : ''}`, { height: first ? 460 : 820 });
+  if (first) w.on('closed', () => { S.panicSetUp = true; dirty('settings'); registerPanic(); });
+  return w;
+}
+function openImport(first) {
+  return openPageWindow('import', `sfwb://import${first ? '?first=1' : ''}`, { width: 520, height: 560 });
+}
+
+async function importCSV(parent) {
+  const r = await dialog.showOpenDialog(parent, { message: 'Choose a passwords file exported from Chrome, Firefox, Edge or a password manager',
+    filters: [{ name: 'CSV files', extensions: ['csv'] }], properties: ['openFile'] });
+  if (r.canceled || !r.filePaths[0]) return;
+  const logins = lib.parsePasswordCSV(fs.readFileSync(r.filePaths[0], 'utf8'));
+  const saved = logins.length ? passwords.save(logins) : 0;
+  await dialog.showMessageBox(parent, logins.length
+    ? { message: `Imported ${saved} passwords`, detail: `They're stored encrypted on this computer. You can now delete ${path.basename(r.filePaths[0])}: it holds your passwords unencrypted.` }
+    : { message: 'No passwords found in that file', detail: 'It needs url, username and password columns.' });
+}
+
+async function exportCSV(parent) {
+  const list = passwords.list();
+  if (!list.length) { await dialog.showMessageBox(parent, { message: 'No saved passwords to export' }); return; }
+  const ok = await dialog.showMessageBox(parent, { type: 'warning', buttons: ['Export…', 'Cancel'], defaultId: 0, cancelId: 1,
+    message: `Export ${list.length} passwords?`, detail: 'The file will hold your passwords unencrypted. Anyone who can open it can read them. Keep it safe and delete it when you\'re done.' });
+  if (ok.response !== 0) return;
+  const r = await dialog.showSaveDialog(parent, { defaultPath: path.join(app.getPath('downloads'), 'SFW Browser Passwords.csv'),   // Documents is often synced to OneDrive
+    filters: [{ name: 'CSV files', extensions: ['csv'] }] });
+  if (r.canceled || !r.filePath) return;
+  const logins = list.map(x => ({ url: `https://${x.host}/`, username: x.username, password: x.password }))
+    .sort((a, b) => (a.url + a.username).localeCompare(b.url + b.username));
+  fs.writeFileSync(r.filePath, lib.writePasswordCSV(logins), { mode: 0o600 });
+}
+
+let sources = [];
+async function runImport(sender, index, kinds) {
+  const src = sources[index];
+  if (!src) throw new Error('no such browser');
+  const progress = (text, f) => { if (!sender.isDestroyed()) sender.send('sfwb:progress', text, f); };
+  // Reading is the first half, saving into the browser the second.
+  const data = await importer.read(src, kinds, { progress: (t, f) => progress(t, f * 0.5) });
+  const done = [];
+  if (kinds.includes('bookmarks')) {
+    const have = new Set(store.bookmarks.map(b => b.url));
+    let n = 0;
+    for (const b of data.bookmarks) {
+      if (have.has(b.url) || !/^https?:/i.test(b.url)) continue;   // no javascript: bookmarklets
+      have.add(b.url);
+      store.bookmarks.push({ title: b.title, url: b.url, folder: b.folder ? `${src.browser}/${b.folder}` : src.browser, date: Date.now() });
+      n++;
+    }
+    dirty('bookmarks');
+    done.push(`${n} bookmarks`);
+  }
+  if (kinds.includes('history')) {
+    const have = new Set(store.history.map(h => h.url));
+    store.history.push(...data.history.filter(h => /^https?:/.test(h.url) && !have.has(h.url)));
+    store.history.sort((a, b) => a.date - b.date);
+    if (store.history.length > 5000) store.history.splice(0, store.history.length - 5000);
+    dirty('history');
+    done.push(`${data.history.length} history entries`);
+  }
+  if (kinds.includes('passwords') && data.logins.length) {
+    progress('Saving passwords…', 0.55);
+    done.push(`${passwords.save(data.logins)} passwords`);
+  }
+  if (kinds.includes('cookies')) {
+    let set = 0;
+    for (const [i, c] of data.cookies.entries()) {
+      try { await session.defaultSession.cookies.set(c); set++; } catch {}
+      if (i % 25 === 0) progress(`Adding cookies… ${i + 1} of ${data.cookies.length}`, 0.6 + 0.4 * i / data.cookies.length);
+    }
+    done.push(`${set} cookies`);
+  }
+  progress('Done', 1);
+  const notes = [];
+  if (data.appBound) {
+    notes.push(`${data.appBound} sign-ins are locked by ${src.browser}'s app-bound encryption and can't be read by other apps. Sign in again on those sites.`);
+  }
+  if (data.unreadable) notes.push(`${data.unreadable} values couldn't be decrypted.`);
+  if (kinds.includes('cookies')) notes.push('Reload open pages to use the imported sign-ins.');
+  return { browser: src.name, done, problems: data.problems, notes };
+}
+
+// MARK: the API of the browser's own pages (sfwb://). Only those pages can call it.
+
+const SETTABLE = {
+  minOpacity: () => { for (const w of wins) { w.setOpacity(w.win.getOpacity()); w.pushState(); } },
+  adblock: adChanged,
+  dns: () => { applyDNS(); if (vpn.running()) vpn.restart(); },   // the tunnel asks the chosen DNS service too
+  vpn: () => vpn.restart(),
+  panicAction: prepareCovers, coverKind: prepareCovers, coverSite: prepareCovers, keepReady: prepareCovers,
+};
+function prepareCovers() { for (const w of wins) w.prepareCover(); }
+
+const api = {
+  // toolbar
+  state: ({ w }) => w.pushState(),
+  go: ({ w }, text) => w.go(String(text)),
+  back: ({ w }) => w.wc.navigationHistory.goBack(),
+  forward: ({ w }) => w.wc.navigationHistory.goForward(),
+  reload: ({ w }) => w.wc.reload(),
+  closeWindow: ({ w }) => w.win.close(),
+  newTab: ({ w }) => w.newTab(),
+  selectTab: ({ w }, i) => w.select(i),
+  closeTab: ({ w }, i) => w.closeTab(i),
+  toggleFill: ({ w }) => w.toggleFill(),
+  toggleShield: ({ w }) => w.toggleShield(),
+  setOpacity: ({ w }, v) => w.setOpacity(Number(v)),
+  togglePin: ({ w }) => w.togglePin(),
+  tabMenu: ({ w }) => w.tabMenu(),
+  barState: ({ w }, s) => w.barState(s || {}),
+  complete: ({ w }, text) => lib.complete(String(text), candidates()),
+  focusPage: ({ w }) => w.wc.focus(),
+  moveBy: ({ w }, dx, dy) => { const [x, y] = w.win.getPosition(); w.win.setPosition(x + Math.round(dx), y + Math.round(dy)); },
+  // find bar
+  find: ({ w }, text, forward, again) => w.findText(String(text), forward !== false, !!again),
+  closeFind: ({ w }) => w.closeFind(),
+  // history, bookmarks, downloads
+  history: () => store.history.slice().reverse(),
+  clearHistory: () => { store.history = []; dirty('history'); },
+  bookmarks: () => store.bookmarks,
+  downloads: () => downloadList(),
+  reveal: (_, i) => downloads[i] && shell.showItemInFolder(downloads[i].path),
+  openDownloads: () => shell.openPath(app.getPath('downloads')),
+  // settings
+  settings: () => ({
+    minOpacity: S.minOpacity ?? 0.5, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
+    allowed: S.adblockAllow || [], dns: S.dns || 'adguard', dnsChoices: lib.DNS_CHOICES,
+    vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(),
+    panicAction: S.panicAction || 'minimize', coverKind: S.coverKind || 'google', coverSite: S.coverSite || '', coverFile: S.coverFile || '',
+    keepReady: S.keepReady ?? true, platform: process.platform,
+  }),
+  set: (_, key, value) => {
+    if (!(key in SETTABLE)) throw new Error('unknown setting');
+    S[key] = value;
+    dirty('settings');
+    SETTABLE[key]();
+  },
+  updateLists: () => { adblock.update(); },
+  clearAllowed: () => { S.adblockAllow = []; dirty('settings'); adChanged(); },
+  panicChoices: () => {
+    globalShortcut.unregisterAll();   // so the check doesn't count the browser's own hotkey as taken
+    const free = lib.PANIC_CANDIDATES.filter(a => !panicConflict(a));
+    const choices = free.length ? [...free] : [lib.PANIC_CANDIDATES[0]];
+    if (S.panicShortcut && !choices.includes(S.panicShortcut)) choices.unshift(S.panicShortcut);
+    if (!S.panicShortcut) { S.panicShortcut = choices[0]; dirty('settings'); }
+    registerPanic();
+    return { choices, current: S.panicShortcut, free: free.length, total: lib.PANIC_CANDIDATES.length };
+  },
+  setPanicShortcut: (_, accel) => {
+    globalShortcut.unregisterAll();
+    const why = accel === S.panicShortcut ? null : panicConflict(String(accel));
+    if (!why) { S.panicShortcut = accel; dirty('settings'); }
+    registerPanic();
+    return why;
+  },
+  pickCoverFile: async ({ e }) => {
+    const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+      message: 'Choose the page to show when you press the panic shortcut', filters: [{ name: 'Web pages', extensions: ['html', 'htm'] }], properties: ['openFile'] });
+    if (!r.canceled && r.filePaths[0]) { S.coverFile = r.filePaths[0]; dirty('settings'); prepareCovers(); }
+    return S.coverFile || '';
+  },
+  closeWindowOf: ({ e }) => BrowserWindow.fromWebContents(e.sender)?.close(),
+  // import and export
+  openImport: () => { openImport(false); },
+  importCSV: ({ e }) => importCSV(BrowserWindow.fromWebContents(e.sender) || lastWin?.win),
+  exportCSV: ({ e }) => exportCSV(BrowserWindow.fromWebContents(e.sender) || lastWin?.win),
+  sources: () => {
+    sources = importer.discover();
+    const def = importer.defaultBrowser();
+    return {
+      sources: sources.map(s => ({ name: s.name, unsupported: Object.fromEntries(importer.KINDS.map(k => [k, importer.unsupported(s, k)])) })),
+      selected: Math.max(0, sources.findIndex(s => s.browser === def)),
+    };
+  },
+  runImport: ({ e }, i, kinds) => runImport(e.sender, Number(i), Array.isArray(kinds) ? kinds : []),
+};
+
+ipcMain.handle('sfwb', (e, cmd, ...args) => {
+  if (!(e.senderFrame?.url || '').startsWith('sfwb://') || !Object.hasOwn(api, cmd)) throw new Error('refused');
+  // w: the browser window the call is about (for the toolbar, its own; for other pages, the last one used).
+  return api[cmd]({ e, w: owner.get(e.sender) || lastWin }, ...args);
+});
+
+// The scripts a website frame gets, at document start (see preload.js).
+ipcMain.on('sfwb:scripts', e => {
+  const f = e.senderFrame, url = f?.url || '';
+  const web = /^https?:/.test(f?.origin || '') && owner.has(e.sender);
+  e.returnValue = { fill: SCRIPTS.fill, login: web ? SCRIPTS.login : null,
+    adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null };
+});
+
+// Login autofill: answers only for the frame's real origin, never for a host the page names.
+ipcMain.handle('sfwb:login', (e, msg) => {
+  const origin = e.senderFrame?.origin || '';
+  if (!/^https?:\/\//.test(origin) || !owner.has(e.sender)) throw new Error('refused');
+  const host = lib.passwordHost(origin);
+  if (msg?.accounts) return passwords.accounts(host);
+  if (typeof msg?.fill === 'string') return passwords.password(host, msg.fill);
+  throw new Error('unknown request');
+});
+
+function applyDNS() {
+  const c = lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard')) || lib.DNS_CHOICES[1];
+  app.configureHostResolver(c.url ? { secureDnsMode: 'secure', secureDnsServers: [c.url] } : { secureDnsMode: 'off' });
+}
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+function servePage(req) {
+  const u = new URL(req.url);
+  const name = u.pathname.length > 1 ? path.basename(u.pathname) : (['history', 'bookmarks'].includes(u.host) ? 'list' : u.host) + '.html';
+  const f = path.join(__dirname, 'pages', name);
+  if (!fs.existsSync(f)) return new Response('Not found', { status: 404 });
+  return new Response(fs.readFileSync(f), { headers: {
+    'content-type': TYPES[path.extname(f)] || 'application/octet-stream',
+    'content-security-policy': "frame-ancestors 'none'",   // no website can frame the browser's own pages
+  } });
+}
+
+const argURLs = argv => argv.slice(1).filter(a => /^(https?|file):/i.test(a));
+
+// MARK: app
+
+if (!app.requestSingleInstanceLock()) app.quit();
+else {
+  app.on('second-instance', (_e, argv) => {
+    const urls = argURLs(argv);
+    if (urls.length && lastWin) { urls.forEach(u => lastWin.addTab(u)); lastWin.win.focus(); } else new Win(urls);
+  });
+  app.whenReady().then(async () => {
+    store = { settings: load('settings.json', {}), history: load('history.json', []), bookmarks: load('bookmarks.json', []) };
+    S = store.settings;
+    // On Windows and Linux no menu, so no stray accelerators; on macOS (for development) the standard Edit menu for copy and paste.
+    Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
+    protocol.handle('sfwb', servePage);
+    applyDNS();
+    session.defaultSession.on('will-download', onDownload);
+    // Until the VPN (when on) has connected or given up, pages wait on a proxy that answers nothing, so nothing goes out
+    // without it; then the tabs load again.
+    await vpn.hold(session.defaultSession, {
+      mode: () => S.vpn || 'warp',
+      dns: () => (lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard'))?.addresses || ['1.1.1.1'])[0] || '1.1.1.1',
+      changed: adChanged,
+    });
+    const online = vpn.restart().then(() => {
+      for (const w of wins) for (const t of w.tabs) if (t.webContents.failedLoad) t.webContents.loadURL(t.webContents.failedLoad);
+    });
+    adblock.start(session.defaultSession, {
+      get enabled() { return S.adblock ?? true; },
+      get allowed() { return S.adblockAllow || []; },
+      get lastUpdate() { return S.adblockUpdated; },
+      set lastUpdate(v) { S.adblockUpdated = v; dirty('settings'); },
+    }, adChanged, online);
+    const urls = argURLs(process.argv);
+    new Win(urls.length ? urls : S.lastTabs?.length ? S.lastTabs : [HOME], urls.length ? 0 : S.lastSelected || 0);
+    if (!S.importOffered) {
+      S.importOffered = true;
+      dirty('settings');
+      openImport(true).on('closed', () => { if (!S.panicSetUp) openSettings(true); });
+    } else if (!S.panicSetUp) openSettings(true);
+    else registerPanic();
+  });
+  app.on('window-all-closed', () => app.quit());
+  app.on('will-quit', () => {
+    vpn.stop();
+    globalShortcut.unregisterAll();
+    flush();
+  });
+}
+
+// For the end-to-end test, which can't press a global shortcut.
+module.exports = { togglePanic, bars: () => [...wins].map(w => w.bar) };

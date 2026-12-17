@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SafeForWork Browser: a see-through browser for the corner of your screen</title>
+<meta name="description" content="SafeForWork Browser shows only the page. Fade it over your work, keep it on top, hide it with one key. Free VPN and ad blocker built in. macOS, Windows, Linux.">
+<meta property="og:title" content="SafeForWork Browser">
+<meta property="og:description" content="A see-through browser for the corner of your screen. Free, open source, macOS · Windows · Linux.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta name="theme-color" content="#0b0d10">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="#top"><img src="logo.svg" alt="" width="28" height="28"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav>
+    <a href="#hides" data-tr="Nasıl saklanır">How it hides</a>
+    <a href="#features" data-tr="Özellikler">Features</a>
+    <a href="#privacy" data-tr="Gizlilik">Privacy</a>
+    <a href="#download" data-tr="İndir">Download</a>
+    <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="Language">TR</button>
+  </nav>
+</header>
+
+<main id="top">
+<section class="hero">
+  <div class="hero-text">
+    <p class="eyebrow" data-tr="macOS · Windows · Linux için ücretsiz tarayıcı">Free browser for macOS · Windows · Linux</p>
+    <h1 data-tr-html="Sayfa kalır,<br><span class=&quot;grad&quot;>gerisi silinir.</span>">The page stays.<br><span class="grad">The browser fades.</span></h1>
+    <p class="lead" data-tr="Ekranın köşesine bir video ya da yazı koyun. SafeForWork Browser yalnızca sayfayı gösterir: araç çubuğu üst kenarda bekler, pencere arkadaki tabloya kadar saydamlaşır, her şeyin üstünde kalır ve tek tuşla kaybolur.">Put a video or an article in the corner of your screen. SafeForWork Browser shows only the page: the toolbar waits at the top edge, the window fades until the spreadsheet behind it shows through, stays on top, and vanishes with one key.</p>
+    <div class="cta">
+      <a class="btn primary" id="hero-dl" href="#download"><span data-tr="İndir">Download</span> <span class="os-name"></span></a>
+      <a class="btn" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    </div>
+    <p class="meta">SFWB <b class="ver">v0.3.3</b> · MACOS · WINDOWS · LINUX · <span data-tr="ÜCRETSİZ VPN">FREE VPN</span> · MIT</p>
+  </div>
+  <figure class="hero-shot">
+    <img src="media/tour.gif" alt="SafeForWork Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switch, then it hides" width="980">
+  </figure>
+</section>
+
+<section id="hides" class="band">
+  <p class="eyebrow" data-tr="Nasıl saklanır">How it hides</p>
+  <h2 data-tr-html="Üç yol, <span class=&quot;grad&quot;>sıfır dikkat</span>">Three ways to <span class="grad">not be seen</span></h2>
+  <div class="trio">
+    <article class="panel">
+      <img src="media/transparency.gif" alt="The opacity slider fading the window until the work behind it shows through" loading="lazy">
+      <div><span class="tag">01</span><h3 data-tr="İşinin üstüne saydamlaştır">Fade it over your work</h3>
+      <p data-tr="Kaydırıcı tüm pencereyi soldurur. Ayarlardaki alt sınırın (varsayılan %50, en düşük %10) altına inmez; pencere kazara görünmez olmaz.">The slider fades the whole window. It stops at the floor you set in Settings (50% by default, as low as 10%), so it can't be lost by accident.</p></div>
+    </article>
+    <article class="panel">
+      <img src="media/panic.gif" alt="The panic key covering a playing video, then bringing it back" loading="lazy">
+      <div><span class="tag">02</span><h3 data-tr="Tek tuş, gitti">One key, and it's gone</h3>
+      <p data-tr="Panik tuşu (varsayılan ⌥⇧Z / Alt+Shift+Z) başka bir uygulama öndeyken de çalışır: videoyu durdurup sesi kapatır, sonra küçültür, pencereyi başka bir sayfayla örter ya da uygulamayı kapatır. Bir daha basınca geri gelir.">The panic key (⌥⇧Z / Alt+Shift+Z by default) works while another app is in front: it pauses and mutes, then minimizes, covers the window with another page, or quits. Press it again to come back.</p></div>
+    </article>
+    <article class="panel">
+      <img src="media/fill.gif" alt="Fill window: the player grows to fill the whole window" loading="lazy">
+      <div><span class="tag">03</span><h3 data-tr="Video pencereyi doldursun">Let the video fill the window</h3>
+      <p data-tr="Sitenin tam ekran düğmesi ekranı değil pencereyi doldurur. Sitenin kendi kontrolleri ve altyazıları da gelir; sayfanın geri kalanı gizlenir.">A site's fullscreen button fills the window, not the screen. The site's own controls and subtitles come along; the rest of the page is hidden.</p></div>
+    </article>
+  </div>
+</section>
+
+<section id="features" class="band">
+  <p class="eyebrow" data-tr="Özellikler">Features</p>
+  <h2 data-tr-html="Bir tarayıcıdan <span class=&quot;grad&quot;>beklediğin her şey</span>, gözden uzakta">Everything a browser does, <span class="grad">kept out of sight</span></h2>
+  <div class="cards">
+    <article class="card"><p class="k" data-tr="ZEN">ZEN</p><h3 data-tr="Yalnızca sayfa">Only the page</h3><p data-tr="Sekmeler ve araç çubuğu, imleç üst kenara değince gelir, ayrılınca gider.">Tabs and the toolbar slide in when the pointer touches the top edge and leave with it.</p></article>
+    <article class="card"><p class="k" data-tr="ÜSTTE">ON TOP</p><h3 data-tr="Hep üstte">Keep on top</h3><p data-tr="Raptiye, pencereyi diğer tüm pencerelerin üstünde tutar.">The pin keeps the window above every other window, even while you work in another app.</p></article>
+    <article class="card"><p class="k">VPN</p><h3 data-tr="Hesapsız ücretsiz VPN">Free VPN, no account</h3><p data-tr="Varsayılan Cloudflare WARP; istersen Tor. Sadece tarayıcının trafiği tünelden geçer.">Cloudflare WARP by default, Tor if you prefer. Only the browser's traffic goes through it.</p></article>
+    <article class="card"><p class="k" data-tr="REKLAM">ADS</p><h3 data-tr="Reklam engelleyici">Ad blocker</h3><p data-tr="EasyList, EasyPrivacy ve AdGuard Türkçe listeleri; YouTube'un kendi video reklamları sessize alınıp geçilir.">EasyList, EasyPrivacy and AdGuard Turkish; YouTube's own video ads are muted and skipped.</p></article>
+    <article class="card"><p class="k" data-tr="TAŞIMA">IMPORT</p><h3 data-tr="Verilerin gelsin">Bring your data</h3><p data-tr="Chrome, Edge, Brave, Opera, Firefox, Safari ve daha fazlasından yer imleri, geçmiş, çerezler ve şifreler. Hiçbir şey bilgisayarından çıkmaz.">Bookmarks, history, cookies and passwords from Chrome, Edge, Brave, Opera, Firefox, Safari and more. Nothing leaves your computer.</p></article>
+    <article class="card"><p class="k" data-tr="KISAYOL">SHORTCUTS</p><h3 data-tr="Chrome kısayolları">Chrome's shortcuts</h3><p data-tr="Ctrl/⌘+T, Ctrl/⌘+Shift+T, Ctrl/⌘+H, Ctrl/⌘+J, Ctrl/⌘+F… parmakların zaten biliyor.">Ctrl/⌘+T, Ctrl/⌘+Shift+T, Ctrl/⌘+H, Ctrl/⌘+J, Ctrl/⌘+F… your fingers already know them.</p></article>
+  </div>
+</section>
+
+<section id="privacy" class="band">
+  <p class="eyebrow" data-tr="Gizlilik">Privacy</p>
+  <h2 data-tr-html="Ağın <span class=&quot;grad&quot;>hangi siteye girdiğini görmez</span>">Your network <span class="grad">can't see where you go</span></h2>
+  <p class="sub" data-tr="Tarayıcının trafiği, sayfa açılmadan önce tünele girer. Tünel kurulamazsa sayfalar bekler; tarayıcı etrafından dolaşmaz.">The browser's traffic enters the tunnel before the first page loads. If the tunnel isn't up, pages wait instead of going around it.</p>
+  <div class="flow">
+    <div class="node"><b>SFWB</b><span data-tr="sadece tarayıcı">browser only</span></div>
+    <i class="wire"></i>
+    <div class="node hot"><b>WARP</b><span data-tr="veya Tor">or Tor</span></div>
+    <i class="wire"></i>
+    <div class="node"><b data-tr="Site">Site</b><span data-tr="Cloudflare adresini görür">sees a Cloudflare address</span></div>
+  </div>
+  <ul class="facts">
+    <li><b data-tr="Güvenli DNS">Secure DNS</b> <span data-tr="DNS over HTTPS (varsayılan AdGuard DNS); ağın DNS'i ve DNS tabanlı engeller devreye girmez.">DNS over HTTPS (AdGuard DNS by default); the network's DNS and DNS-based blocks don't apply.</span></li>
+    <li><b data-tr="Engelli port">Blocked port</b> <span data-tr="Ağ WARP'ın portunu engellerse diğer port ve adresler denenir; kopan tünel kendiliğinden yeniden bağlanır.">If a network blocks WARP's port, the next port and address are tried; a dropped tunnel reconnects by itself.</span></li>
+    <li><b>WebRTC</b> <span data-tr="VPN açıkken siteler gerçek adresini WebRTC ile de göremez.">With the VPN on, sites can't read your real address through WebRTC either.</span></li>
+    <li><b data-tr="Şifreler">Passwords</b> <span data-tr="Sistemin anahtar deposunda (Keychain, DPAPI, Linux keyring) saklanır.">Kept in the system's key store (Keychain, DPAPI, the Linux keyring).</span></li>
+  </ul>
+</section>
+
+<section id="download" class="band">
+  <p class="eyebrow" data-tr="İndir">Download</p>
+  <h2 data-tr-html="<span class=&quot;grad&quot;>SafeForWork Browser</span>'ı indir">Get <span class="grad">SafeForWork Browser</span></h2>
+  <p class="sub"><span data-tr="Son sürüm:">Latest release:</span> <b class="ver">v0.3.3</b> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases" data-tr="tüm sürümler">all releases</a></p>
+  <div class="dl">
+    <a class="os" data-os="mac" href="https://github.com/SFWBrowser/SFW-Browser/releases/latest">
+      <p class="k">MACOS 13+</p><h3>macOS</h3><p data-tr="Apple silicon ve Intel, tek zip">Apple silicon and Intel, one zip</p><span class="file">.zip</span>
+      <small data-tr="Applications'a sürükle, ilk açılışta sağ tık › Aç">Drag to Applications, then right-click › Open once</small></a>
+    <a class="os" data-os="win" href="https://github.com/SFWBrowser/SFW-Browser/releases/latest">
+      <p class="k">WINDOWS 10 / 11 · X64</p><h3>Windows</h3><p data-tr="Kurulum sihirbazı">Setup wizard</p><span class="file">.exe</span>
+      <small data-tr="SmartScreen: Ek bilgi › Yine de çalıştır">SmartScreen: More info › Run anyway</small></a>
+    <a class="os" data-os="linux" href="https://github.com/SFWBrowser/SFW-Browser/releases/latest">
+      <p class="k">LINUX · X64</p><h3>Linux</h3><p>AppImage</p><span class="file">.AppImage</span>
+      <small data-tr="chmod +x, sonra çalıştır">chmod +x, then run it</small></a>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p><img src="logo.svg" alt="" width="20" height="20"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues" data-tr="Sorun bildir">Report a problem</a></p>
+  <p class="fine" data-tr="Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.">Cloudflare WARP, Tor, EasyList and AdGuard are projects of their owners and not affiliated with SafeForWork Browser.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>History</title><link rel="stylesheet" href="sfwb://assets/style.css"></head>
+<body>
+<!-- One page for sfwb://history (grouped by day) and sfwb://bookmarks (grouped by folder). -->
+<h1><span id="title"></span><button id="clear" hidden>Clear History</button></h1>
+<input type="search" id="q" autofocus>
+<div id="list"></div>
+<script>
+const isHistory = location.host === 'history';
+const label = isHistory ? 'History' : 'Bookmarks';
+document.title = label;
+title.textContent = label;
+q.placeholder = `Search ${label.toLowerCase()}`;
+const row = (url, title, time) => {
+  const a = document.createElement('a');
+  a.className = 'row';
+  if (/^https?:/i.test(url)) a.href = url;   // never run a javascript: link on this privileged page
+  let host = '';
+  try { host = new URL(url).hostname; } catch {}
+  a.innerHTML = (time ? '<span class="t"></span>' : '') + '<span class="n"></span><span class="h"></span>';
+  if (time) a.querySelector('.t').textContent = time;
+  a.querySelector('.n').textContent = title || url;
+  a.querySelector('.h').textContent = host;
+  return a;
+};
+const heading = text => Object.assign(document.createElement('h2'), { textContent: text });
+
+async function render() {
+  list.innerHTML = '';
+  const entries = await sfwb.invoke(isHistory ? 'history' : 'bookmarks');
+  if (!entries.length) {
+    list.innerHTML = `<p class="empty">${isHistory ? 'No history yet.' : 'No bookmarks yet. Press Ctrl+D on a page to add one.'}</p>`;
+    return;
+  }
+  if (isHistory) {
+    let day = '';
+    for (const e of entries) {
+      const d = new Date(e.date), label = d.toLocaleDateString(undefined, { dateStyle: 'full' });
+      if (label !== day) { list.appendChild(heading(label)); day = label; }
+      list.appendChild(row(e.url, e.title, d.toLocaleTimeString(undefined, { timeStyle: 'short' })));
+    }
+  } else {
+    const groups = Map.groupBy(entries, e => e.folder || '');
+    const folders = [...groups.keys()].sort((a, b) => (a === '') !== (b === '') ? (a === '' ? -1 : 1) : a.localeCompare(b, undefined, { numeric: true }));
+    for (const f of folders) {
+      list.appendChild(heading(f || 'Bookmarks'));
+      for (const e of groups.get(f)) list.appendChild(row(e.url, e.title));
+    }
+  }
+}
+
+q.oninput = () => {
+  const s = q.value.toLowerCase();
+  for (const a of list.querySelectorAll('a')) a.style.display = (a.textContent + a.href).toLowerCase().includes(s) ? '' : 'none';
+  for (const h of list.querySelectorAll('h2')) {
+    let n = h.nextElementSibling, any = false;
+    while (n && n.tagName === 'A') { if (n.style.display !== 'none') any = true; n = n.nextElementSibling; }
+    h.style.display = any ? '' : 'none';
+  }
+};
+clear.hidden = !isHistory;
+clear.onclick = async () => { if (confirm('Clear all history?')) { await sfwb.invoke('clearHistory'); render(); } };
+render();
+</script>
+</body></html>

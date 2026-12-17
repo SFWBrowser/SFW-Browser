@@ -1,0 +1,100 @@
+// The ad blocker: public filter lists run by Ghostery's engine, so ads, trackers and ad pop-ups are never loaded.
+// It can be turned off everywhere, or only on the sites you want to support.
+const fs = require('node:fs');
+const path = require('node:path');
+const { app, ipcMain, net, webContents } = require('electron');
+const { ElectronBlocker, Request } = require('@ghostery/adblocker-electron');
+const { adActive } = require('./lib');
+
+const UBO = 'https://raw.githubusercontent.com/ghostery/adblocker/master/packages/adblocker/assets/ublock-origin';
+const LISTS = process.env.SFWB_LISTS ? process.env.SFWB_LISTS.split(',') : [
+  'https://easylist.to/easylist/easylist.txt',
+  'https://easylist.to/easylist/easyprivacy.txt',
+  'https://filters.adtidy.org/extension/ublock/filters/13.txt',   // AdGuard Turkish
+  // uBlock Origin's own rules, which carry the scriptlets that stop YouTube's in-video ads.
+  `${UBO}/filters.txt`,
+  `${UBO}/quick-fixes.txt`,
+];
+const REFRESH_EVERY = 4 * 24 * 3600 * 1000;
+
+let blocker = null;
+let updating = false;
+let status = 'Not loaded yet';
+let settings;      // { get enabled, get allowed, lastUpdate } supplied by main.js
+let onChange = () => {};
+
+const cacheFile = () => path.join(app.getPath('userData'), 'adblock-engine.bin');
+
+/** The address of the page a request belongs to. */
+function pageURL(details) {
+  if (details.resourceType === 'mainFrame') return details.url;
+  const wc = details.webContentsId && webContents.fromId(details.webContentsId);
+  return wc ? wc.getURL() : '';
+}
+
+/** Whether ads are blocked on this page. */
+function activeFor(url) {
+  return adActive(url, settings.enabled, settings.allowed);
+}
+
+function onBeforeRequest(details, cb) {
+  if (!blocker || !details.webContentsId || !activeFor(pageURL(details))) return cb({});
+  blocker.onBeforeRequest(details, cb);
+}
+function onHeadersReceived(details, cb) {
+  if (!blocker || !details.webContentsId || !activeFor(pageURL(details))) return cb({});
+  blocker.onHeadersReceived(details, cb);
+}
+
+/** Whether a pop-up from `opener` to `url` is an ad: the lists block its address. */
+function isAdPopup(url, opener) {
+  if (!blocker || !activeFor(opener)) return false;
+  const { match } = blocker.match(Request.fromRawDetails({ url, sourceUrl: opener, type: 'sub_frame' }));
+  return !!match;
+}
+
+function start(session, s, changed, online) {
+  settings = s;
+  onChange = changed;
+  // Cosmetic filters and scriptlets: Ghostery's preload asks for them; answered only where blocking is on.
+  session.registerPreloadScript({ type: 'frame', filePath: require.resolve('@ghostery/adblocker-electron-preload') });
+  ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (e, url, msg) => {
+    if (blocker && /^https?:/.test(e.senderFrame?.url || '') && activeFor(e.sender.getURL())) return blocker.onInjectCosmeticFilters(e, url, msg);
+  });
+  ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', () => blocker?.config.enableMutationObserver ?? false);
+  session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, onBeforeRequest);
+  session.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, onHeadersReceived);
+
+  // Use the engine built last time, and rebuild it when it's old.
+  let age = Infinity;
+  try {
+    blocker = ElectronBlocker.deserialize(fs.readFileSync(cacheFile()));
+    age = Date.now() - (settings.lastUpdate || 0);
+    status = 'Up to date';
+  } catch {}
+  // Downloads wait until the network is ready (the VPN connected or given up): before that every request fails.
+  if (age > REFRESH_EVERY) Promise.resolve(online).then(update);
+}
+
+/** Downloads the lists, builds a new engine and swaps it in. */
+async function update() {
+  if (updating) return;
+  updating = true;
+  status = 'Updating…';
+  onChange();
+  try {
+    const fetchText = url => net.fetch(url).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; });
+    const fresh = await ElectronBlocker.fromLists(fetchText, LISTS, { loadNetworkFilters: true, loadCosmeticFilters: true, enableCompression: true });
+    fs.writeFileSync(cacheFile(), fresh.serialize());
+    blocker = fresh;
+    settings.lastUpdate = Date.now();
+    status = 'Up to date';
+  } catch (e) {
+    status = blocker ? 'Couldn\'t update the lists; using the last copy' : 'Couldn\'t download the lists. Check the connection.';
+    console.error('ad blocker update:', e.message);
+  }
+  updating = false;
+  onChange();
+}
+
+module.exports = { start, update, activeFor, isAdPopup, status: () => status, ready: () => !!blocker };

@@ -1,0 +1,29 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Downloads</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style>
+  progress { width: 90px; flex: none; }
+  .s { opacity: .6; flex: none; min-width: 64px; text-align: right; }
+</style></head>
+<body>
+<h1>Downloads <button id="folder">Open Downloads Folder</button></h1>
+<div id="list"></div>
+<script>
+// Click a download to show it in its folder. The main process is asked by index, never by path.
+function render(items) {
+  list.innerHTML = items.length ? '' : '<p class="empty">No downloads yet.</p>';
+  items.forEach((d, i) => {
+    const a = document.createElement('a');
+    a.className = 'row';
+    a.title = 'Show in folder';
+    a.innerHTML = '<span class="n"></span>' + (d.state === 'Downloading' ? `<progress max="1" value="${d.progress}"></progress>` : '') + '<span class="s"></span>';
+    a.querySelector('.n').textContent = d.name;
+    a.querySelector('.s').textContent = d.state === 'Downloading' ? Math.round(d.progress * 100) + '%' : d.state;
+    a.onclick = () => sfwb.invoke('reveal', i);
+    list.prepend(a);   // newest first
+  });
+}
+folder.onclick = () => sfwb.invoke('openDownloads');
+sfwb.on('downloads', render);
+sfwb.invoke('downloads').then(render);
+</script>
+</body></html>

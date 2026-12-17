@@ -1,0 +1,6 @@
+node_modules/
+dist/
+# Copied from the macOS version's folder by "npm run copy-scripts".
+inject/
+helpers/
+build/

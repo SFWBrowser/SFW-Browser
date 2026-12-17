@@ -1,0 +1,88 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Import from Another Browser</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style> progress { width: 100%; } .buttons { display: flex; gap: 8px; justify-content: flex-end; margin-top: 18px; } ul { padding-left: 18px; } </style>
+</head>
+<body>
+<!-- Import from another browser. With ?first=1 (first launch) "Not Now" replaces Cancel. -->
+<h1 id="title">Import from another browser</h1>
+<p class="note">Bookmarks, history, cookies (so you stay signed in) and passwords. Nothing leaves this computer.</p>
+
+<div id="choose">
+  <p id="none" hidden>No other browser was found on this computer.</p>
+  <div id="pick">
+    <p><select id="browser"></select></p>
+    <div id="kinds"></div>
+    <p class="note" id="why"></p>
+  </div>
+  <p><button id="csv">Import Passwords from a CSV File…</button></p>
+  <div class="buttons"><button id="cancel">Cancel</button><button id="go">Import</button></div>
+</div>
+
+<div id="busy" hidden>
+  <p><progress id="bar" max="1" value="0"></progress></p>
+  <p class="note" id="step">Starting…</p>
+</div>
+
+<div id="summary" hidden>
+  <p id="brought"></p>
+  <ul id="notes"></ul>
+  <div class="buttons"><button id="close">Close</button></div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
+const KINDS = { bookmarks: 'Bookmarks', history: 'History', cookies: 'Cookies (stay signed in)', passwords: 'Passwords' };
+let sources = [];
+if (new URLSearchParams(location.search).has('first')) {
+  $('title').textContent = 'Bring your data from another browser?';
+  $('cancel').textContent = 'Not Now';
+}
+const close = () => call('closeWindowOf');
+$('cancel').onclick = $('close').onclick = close;
+$('csv').onclick = () => call('importCSV');
+
+for (const [k, text] of Object.entries(KINDS)) {
+  $('kinds').insertAdjacentHTML('beforeend', `<label><input type="checkbox" value="${k}"> ${text}</label>`);
+}
+function refresh() {
+  const src = sources[$('browser').selectedIndex];
+  const reasons = new Set();
+  for (const box of $('kinds').querySelectorAll('input')) {
+    const why = src.unsupported[box.value];
+    box.disabled = !!why;
+    box.checked = !why;
+    if (why) reasons.add(why);
+  }
+  $('why').textContent = [...reasons].join(' ');
+}
+$('browser').onchange = refresh;
+
+call('sources').then(r => {
+  sources = r.sources;
+  $('none').hidden = sources.length > 0;
+  $('pick').hidden = $('go').hidden = !sources.length;
+  for (const s of sources) $('browser').add(new Option(s.name));
+  if (sources.length) { $('browser').selectedIndex = r.selected; refresh(); }
+});
+
+// Import, with a progress bar, then a summary.
+sfwb.on('progress', (text, f) => { $('step').textContent = text; $('bar').value = f; });
+$('go').onclick = async () => {
+  const kinds = [...$('kinds').querySelectorAll('input:checked:not(:disabled)')].map(b => b.value);
+  if (!kinds.length) return;
+  $('choose').hidden = true;
+  $('busy').hidden = false;
+  let r;
+  try { r = await call('runImport', $('browser').selectedIndex, kinds); }
+  catch (e) { r = { browser: $('browser').value, done: [], problems: [String(e.message || e)], notes: [] }; }
+  $('busy').hidden = true;
+  $('summary').hidden = false;
+  $('title').textContent = `Imported from ${r.browser}`;
+  $('brought').textContent = r.done.length ? `Brought in ${r.done.join(', ')}.` : 'Nothing was brought in.';
+  for (const line of [...r.problems.map(p => "Couldn't read " + p), ...r.notes]) {
+    $('notes').appendChild(Object.assign(document.createElement('li'), { textContent: line }));
+  }
+};
+</script>
+</body></html>

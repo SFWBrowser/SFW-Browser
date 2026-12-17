@@ -1,0 +1,33 @@
+const { chromium } = require(process.env.PLAYWRIGHT || 'playwright');
+// Run: node tests/test-fill.js   (needs Playwright; set CHROMIUM to a Chromium binary)
+const fs=require('fs'), path=require('path'); const S=__dirname; const js=fs.readFileSync(path.join(__dirname,'..','fill.js'),'utf8');
+const assert=(c,m)=>{ if(!c){console.log('FAIL',m); process.exitCode=1} else console.log('ok',m) };
+(async()=>{
+ const b=await chromium.launch({executablePath:process.env.CHROMIUM});
+ const ctx=await b.newContext({viewport:{width:500,height:400}}); await ctx.addInitScript(js);
+ const p=await ctx.newPage(); await p.goto('file://'+S+'/player.html'); await p.waitForTimeout(300);
+ await p.click('#fs');
+ let r=await p.evaluate(()=>{const q=document.getElementById('player').getBoundingClientRect();const vis=id=>getComputedStyle(document.getElementById(id)).visibility;
+   const v=document.getElementById('v').getBoundingClientRect(), bt=document.getElementById('fs').getBoundingClientRect();
+   return {vh:v.height, btnBottom:bt.bottom, w:q.width,h:q.height,x:q.x,y:q.y,fe:document.fullscreenElement&&document.fullscreenElement.id,float:vis('float'),sub:vis('sub'),hdr:getComputedStyle(document.querySelector('header')).visibility}});
+ console.log(r);
+ assert(r.w===500&&r.h===400&&r.x===0&&r.y===0,'player fills window despite transformed ancestor');
+ assert(r.vh>300&&r.btnBottom<=400,'video grows, in-flow control bar stays on screen');
+ assert(r.fe==='player','fullscreenElement reports player');
+ assert(r.float==='hidden'&&r.hdr==='hidden'&&r.sub==='visible','floats hidden, subtitle visible');
+ await p.click('#fs'); r=await p.evaluate(()=>[document.getElementById('player').getBoundingClientRect().width,document.fullscreenElement]);
+ assert(r[0]===320&&r[1]===null,'player button exits');
+ await p.evaluate(()=>window.__sfwbToggle()); r=await p.evaluate(()=>document.getElementById('player').getBoundingClientRect().width);
+ assert(r===500,'browser toggle fills biggest video player');
+ await p.keyboard.press('Escape'); r=await p.evaluate(()=>document.getElementById('player').getBoundingClientRect().width);
+ assert(r===320,'Escape exits');
+ const f=p.frame({url:/inner/}); await f.click('#fs2'); await p.waitForTimeout(200);
+ r=await p.evaluate(()=>{const q=document.getElementById('ifr').getBoundingClientRect();return [q.width,q.height,getComputedStyle(document.getElementById('float')).visibility]});
+ const r2=await f.evaluate(()=>{const q=document.getElementById('p2').getBoundingClientRect();return [q.width,q.height,getComputedStyle(document.getElementById('sub2')).visibility]});
+ console.log(r,r2);
+ assert(r[0]===500&&r[1]===400&&r[2]==='hidden','iframe fills window');
+ assert(r2[0]===500&&r2[1]===400&&r2[2]==='visible','player inside iframe fills it, subtitle visible');
+ await p.keyboard.press('Escape'); await p.waitForTimeout(200);
+ r=await p.evaluate(()=>document.getElementById('ifr').getBoundingClientRect().width); const r3=await f.evaluate(()=>document.fullscreenElement);
+ console.log(r,r3); assert(r===404&&r3===null,'Escape in parent exits iframe fill and inner state');
+ await b.close();})();

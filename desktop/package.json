@@ -1,0 +1,82 @@
+{
+  "name": "sfw-browser",
+  "productName": "SFW Browser",
+  "version": "0.3.3",
+  "description": "A minimal browser for watching videos in a small window while you work.",
+  "main": "main.js",
+  "author": "SFW Browser",
+  "license": "MIT",
+  "private": true,
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
+    "@ghostery/adblocker-electron-preload": "^2.20.3"
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  },
+  "scripts": {
+    "copy-scripts": "node -e \"for (const f of ['fill.js', 'login.js', 'adskip.js']) require('fs').cpSync('../' + f, 'inject/' + f); require('fs').cpSync('../icon/icon.png', 'build/icon.png')\"",
+    "prestart": "npm run copy-scripts",
+    "start": "electron .",
+    "test": "node --test \"test/*.test.js\"",
+    "helpers": "node scripts/helpers.js",
+    "predist:win": "npm run copy-scripts && node scripts/helpers.js win32",
+    "dist:win": "electron-builder --win nsis --x64",
+    "predist:linux": "npm run copy-scripts && node scripts/helpers.js linux",
+    "dist:linux": "electron-builder --linux AppImage --x64",
+    "test:app": "npm run copy-scripts && node test/app.e2e.js"
+  },
+  "build": {
+    "appId": "app.sfwb.browser",
+    "productName": "SFW Browser",
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib.js",
+      "import.js",
+      "adblock.js",
+      "vpn.js",
+      "pages/**",
+      "inject/**"
+    ],
+    "extraResources": [
+      {
+        "from": "helpers/${os}",
+        "to": "helpers"
+      }
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "SFW-Browser-Setup-${version}.exe"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SFW Browser"
+    },
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "SFW-Browser-${version}.AppImage",
+      "category": "Network",
+      "syncDesktopName": true
+    }
+  },
+  "desktopName": "sfw-browser.desktop"
+}

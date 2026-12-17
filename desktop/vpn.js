@@ -1,0 +1,200 @@
+// Built-in VPN for the browser's traffic only: Cloudflare WARP (free, no account) through the bundled wireproxy
+// (userspace WireGuard, ISC licence), or Tor through the bundled Tor. Both offer a local SOCKS5 proxy the browser uses.
+const { app } = require('electron');
+const { spawn } = require('child_process');
+const crypto = require('crypto');
+const fs = require('fs');
+const net = require('net');
+const path = require('path');
+const http = require('http');
+
+const MODES = [
+  { id: 'warp', name: 'Cloudflare WARP — free, unlimited, no account' },
+  { id: 'tor', name: 'Tor — free, most private, slower' },
+  { id: 'off', name: 'Off (secure DNS only)' },
+];
+
+// Packaged: resources/helpers; from source: helpers/<win|mac|linux> (made by scripts/helpers.js).
+const helper = name => {
+  const file = name + (process.platform === 'win32' ? '.exe' : '');
+  const p = app.isPackaged ? path.join(process.resourcesPath, 'helpers', file) : path.join(__dirname, 'helpers', { win32: 'win', darwin: 'mac' }[process.platform] || process.platform, file);
+  return fs.existsSync(p) ? p : null;
+};
+
+let child = null, port = 0, status = 'Off', stopping = false, onChange = () => {}, session = null, getMode = () => 'warp', getDNS = () => '1.1.1.1';
+const dir = () => app.getPath('userData');
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const s = net.createServer().listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => resolve(p)); });
+    s.on('error', reject);
+  });
+}
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const get = url => new Promise(resolve => {
+  http.get(url, { timeout: 1000 }, r => { r.resume(); resolve(r.statusCode); }).on('error', () => resolve(0)).on('timeout', function () { this.destroy(); });
+});
+
+// The device registered with WARP on first use, kept next to the settings.
+async function warpAccount() {
+  const file = path.join(dir(), 'warp.json');
+  try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
+  const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
+  const raw = (k, type) => k.export({ format: 'der', type }).subarray(-32).toString('base64');
+  const r = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
+    method: 'POST',
+    headers: { 'content-type': 'application/json; charset=UTF-8', 'user-agent': 'okhttp/3.12.1', 'cf-client-version': 'a-6.30-3596' },
+    body: JSON.stringify({ key: raw(publicKey, 'spki'), install_id: '', fcm_token: '', tos: new Date().toISOString(), model: 'PC', type: 'Android', locale: 'en_US' }),
+  });
+  if (!r.ok) throw new Error(`Cloudflare answered ${r.status}.`);
+  const j = await r.json();
+  const peer = j.config?.peers?.[0], a = j.config?.interface?.addresses;
+  if (!peer?.public_key || !a?.v4 || !a?.v6) throw new Error('Cloudflare WARP refused the registration.');
+  // The endpoint by address, so a network that blocks the name can't stop the tunnel.
+  const host = (peer.endpoint?.v4 || '162.159.192.1:0').split(':')[0];
+  const acct = { privateKey: raw(privateKey, 'pkcs8'), address4: a.v4, address6: a.v6, peerKey: peer.public_key, endpoint: host + ':2408' };
+  fs.writeFileSync(file, JSON.stringify(acct), { mode: 0o600 });
+  return acct;
+}
+
+function launch(bin, args, onOutput) {
+  stopping = false;
+  // Linux Tor needs its own libcrypto and libevent, which sit next to it.
+  const env = process.platform === 'linux' ? { ...process.env, LD_LIBRARY_PATH: path.dirname(bin) } : process.env;
+  const p = spawn(bin, args, { stdio: ['ignore', onOutput ? 'pipe' : 'ignore', 'ignore'], windowsHide: true, env });
+  if (onOutput) p.stdout.on('data', onOutput);
+  // Could not start it at all (blocked by an antivirus, say): no exit code, so mark it.
+  p.failed = false;
+  p.on('error', () => { p.failed = true; });
+  p.on('exit', () => {
+    if (stopping || child !== p) return;
+    // The tunnel died on its own: fall back to secure DNS and try again shortly.
+    child = null; port = 0; status = 'Reconnecting…'; apply(); onChange();
+    setTimeout(() => { if (!child && getMode() !== 'off') restart(); }, 3000);
+  });
+  child = p;
+  return p;
+}
+
+// Where to reach WARP: the address it gave, then the other ports and addresses its apps fall back to (some networks
+// block UDP 2408). The one that worked is remembered.
+const WARP_PORTS = [2408, 500, 1701, 4500, 854];
+const WARP_HOSTS = ['162.159.192.1', '162.159.193.1', '188.114.97.1'];
+
+async function startWARP() {
+  const bin = helper('wireproxy');
+  if (!bin) throw new Error('the VPN component is missing.');
+  const acct = await warpAccount();
+  const host = acct.endpoint.split(':')[0];
+  const tries = [...new Set([acct.endpoint, ...WARP_PORTS.map(n => `${host}:${n}`), ...WARP_HOSTS.map(h => `${h}:2408`)])];
+  const g = generation;
+  for (const endpoint of tries) {
+    if (g !== generation) throw new Error('superseded');   // the setting changed meanwhile; restart() drops this
+    const socks = await tryWARP(bin, acct, endpoint);
+    if (socks) {
+      if (endpoint !== acct.endpoint) { acct.endpoint = endpoint; fs.writeFileSync(path.join(dir(), 'warp.json'), JSON.stringify(acct), { mode: 0o600 }); }
+      return socks;
+    }
+  }
+  throw new Error("Cloudflare WARP didn't answer (this network may block it).");
+}
+
+/** One endpoint: ready once a ping to 1.1.1.1 comes back through the tunnel (wireproxy's /readyz with CheckAlive;
+ *  without CheckAlive it always says ready). Returns the SOCKS port, or 0 after 4 seconds. */
+async function tryWARP(bin, acct, endpoint) {
+  const socks = await freePort(), info = await freePort();
+  const conf = path.join(dir(), 'warp.conf');
+  fs.writeFileSync(conf, [
+    '[Interface]', `PrivateKey = ${acct.privateKey}`, `Address = ${acct.address4}/32`, `Address = ${acct.address6}/128`,
+    `DNS = ${getDNS()}`, 'MTU = 1280', 'CheckAlive = 1.1.1.1', 'CheckAliveInterval = 3', '',
+    '[Peer]', `PublicKey = ${acct.peerKey}`, 'AllowedIPs = 0.0.0.0/0, ::/0', `Endpoint = ${endpoint}`, 'PersistentKeepalive = 25', '',
+    '[Socks5]', `BindAddress = 127.0.0.1:${socks}`, '',
+  ].join('\n'), { mode: 0o600 });
+  const p = launch(bin, ['-s', '-c', conf, '-i', `127.0.0.1:${info}`]);
+  for (const end = Date.now() + 4000; Date.now() < end;) {
+    if (p.exitCode !== null || p.failed) throw new Error('the tunnel stopped.');
+    if (await get(`http://127.0.0.1:${info}/readyz`) === 200) { watch(p, info); return socks; }
+    await sleep(250);
+  }
+  await stop();
+  return 0;
+}
+
+/** While connected: when pings through the tunnel stop for about 30 seconds, connect again. */
+function watch(p, info) {
+  let misses = 0;
+  const t = setInterval(async () => {
+    if (child !== p) return clearInterval(t);
+    misses = await get(`http://127.0.0.1:${info}/readyz`) === 200 ? 0 : misses + 1;
+    if (misses >= 3 && child === p) { clearInterval(t); status = 'Reconnecting…'; onChange(); restart(); }
+  }, 10000);
+}
+
+async function startTor() {
+  const bin = helper('tor');
+  if (!bin) throw new Error('the Tor component is missing.');
+  const socks = await freePort();
+  const data = path.join(dir(), 'Tor');
+  fs.mkdirSync(data, { recursive: true, mode: 0o700 });
+  let ready = false, tail = '';
+  const p = launch(bin, ['--SocksPort', `127.0.0.1:${socks}`, '--DataDirectory', data, '--ClientOnly', '1',
+    '--Log', 'notice stdout', '--AvoidDiskWrites', '1',
+    '__OwningControllerProcess', String(process.pid)],   // Tor exits by itself if the browser is killed
+    d => { tail = (tail + d).slice(-4096); if (tail.includes('Bootstrapped 100%')) ready = true; });
+  // Ready when Tor reports "Bootstrapped 100%"; the first start builds its circuits, so allow a minute.
+  for (const end = Date.now() + 60000; Date.now() < end;) {
+    if (p.exitCode !== null || p.failed) throw new Error('Tor stopped.');
+    if (ready) return socks;
+    await sleep(500);
+  }
+  throw new Error("Tor couldn't connect (it may be blocked on this network).");
+}
+
+// Points the browser at the tunnel when it's up; otherwise straight out (secure DNS still applies).
+function apply() {
+  if (!session) return;
+  session.setProxy(port ? { proxyRules: `socks5://127.0.0.1:${port}`, proxyBypassRules: '<local>' } : { mode: 'direct' });
+  session.closeAllConnections?.();
+}
+
+/** Ends the helper; the promise settles when it has exited (at most 3 seconds), so a new one can take its files. */
+function stop() {
+  stopping = true;
+  const p = child;
+  child = null; port = 0;
+  if (!p || p.exitCode !== null || p.failed) return Promise.resolve();
+  const gone = new Promise(r => { p.once('exit', r); setTimeout(r, 3000); });
+  try { p.kill(); } catch {}
+  return gone;
+}
+
+let generation = 0;
+async function restart() {
+  const g = ++generation;   // a newer restart (the setting changed again) wins; this one then stops quietly
+  await stop();
+  if (g !== generation) return;
+  const mode = getMode();
+  if (mode === 'off' || !MODES.some(m => m.id === mode)) { status = 'Off'; apply(); onChange(); return; }
+  status = mode === 'tor' ? 'Connecting to Tor (can take up to a minute)…' : 'Connecting…';
+  onChange();
+  try {
+    const p = mode === 'tor' ? await startTor() : await startWARP();
+    if (g !== generation) return;
+    port = p;
+    status = mode === 'tor' ? 'Connected through Tor' : 'Connected through Cloudflare WARP';
+  } catch (e) {
+    if (g !== generation) return;
+    await stop();
+    status = `Not connected: ${e.message} Using secure DNS instead.`;
+  }
+  apply();
+  onChange();
+}
+
+/** Before the first page: with the VPN on, every request waits on a proxy that answers nothing until restart() decides. */
+function hold(s, opts) {
+  session = s; getMode = opts.mode; getDNS = opts.dns; onChange = opts.changed;
+  return getMode() === 'off' ? Promise.resolve() : session.setProxy({ proxyRules: 'socks5://127.0.0.1:9', proxyBypassRules: '<local>' });
+}
+
+module.exports = { MODES, hold, restart, stop, status: () => status, running: () => port !== 0 };

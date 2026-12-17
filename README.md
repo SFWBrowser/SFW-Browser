@@ -1,0 +1,191 @@
+<p align="center">
+  <a href="https://sfwbrowser.vercel.app"><img src="icon/icon.png" alt="SafeForWork Browser" width="128" height="128"></a>
+</p>
+
+<h1 align="center">SafeForWork Browser</h1>
+
+<p align="center">
+  <b>A see-through browser for the corner of your screen.</b><br>
+  Only the page shows. Fade it over your work, keep it on top, and make it vanish with one key.
+</p>
+
+<p align="center">
+  <a href="https://sfwbrowser.vercel.app"><img alt="Website" src="https://img.shields.io/badge/website-sfwbrowser.vercel.app-0d1117?style=for-the-badge&logo=vercel&logoColor=white"></a>
+  <a href="https://github.com/SFWBrowser/SFW-Browser/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SFWBrowser/SFW-Browser?style=for-the-badge&label=download&color=2ea043"></a>
+</p>
+
+<p align="center">
+  <img alt="macOS 13+" src="https://img.shields.io/badge/macOS-13%2B-000000?logo=apple&logoColor=white">
+  <img alt="Windows 10+" src="https://img.shields.io/badge/Windows-10%2B%20x64-0078D6">
+  <img alt="Linux" src="https://img.shields.io/badge/Linux-AppImage%20x64-FCC624?logo=linux&logoColor=black">
+  <img alt="Swift" src="https://img.shields.io/badge/macOS-Swift%20%2B%20WebKit-F05138?logo=swift&logoColor=white">
+  <img alt="Electron" src="https://img.shields.io/badge/Windows%20%26%20Linux-Electron-47848F?logo=electron&logoColor=white">
+  <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>
+</p>
+
+<p align="center">
+  <a href="#why">Why</a> ·
+  <a href="#features">Features</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#shortcuts">Shortcuts</a> ·
+  <a href="#build">Build</a> ·
+  <a href="#known-limitations">Limitations</a>
+</p>
+
+<p align="center"><img src="docs/tour.gif" alt="SafeForWork Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switch, then it hides again" width="860"></p>
+
+## Why
+
+A normal browser window is loud: tabs, an address bar, bookmarks, a bright frame. Put a video or an article in
+the corner of your screen and it takes over the room.
+
+SafeForWork Browser shows the page and nothing else. The toolbar waits at the top edge until your pointer gets
+there. The whole window can fade until the spreadsheet behind it shows through, stay above every other window, and
+disappear with one key when someone walks up. Its traffic goes through a free VPN, and ads are blocked before they
+load.
+
+## Features
+
+- **Nothing but the page.** Tabs and the toolbar appear when the pointer touches the top edge and leave with it.
+- **See-through.** The opacity slider fades the whole window. It never goes below a floor you set in Settings
+  (50% by default, down to 10%), so the window can't be faded out of sight.
+- **Keep on top.** The pin keeps the window above every other window.
+- **Panic key.** A global shortcut (⌥⇧Z on macOS, Alt+Shift+Z on Windows and Linux by default) that works while
+  another app is in front. Pick what it does: pause and mute, then minimize; pause, mute and cover the window with
+  another page (Google, a site of your choice or a local HTML file); or quit at once. Press it again
+  to undo the first two.
+- **Fill window with video.** A site's fullscreen button fills the browser window instead of the screen. The
+  site's own controls and subtitles come along; the rest of the page is hidden.
+- **Built-in VPN, free and without an account.** On by default: the browser's traffic, and only the browser's,
+  goes through Cloudflare WARP. Settings also offers Tor (most private, slower), or off. If a network blocks WARP's
+  port, the next port and address are tried, and a dropped tunnel reconnects by itself. With the VPN on, WebRTC
+  can't show sites your real address.
+- **Secure DNS.** Sites are looked up over DNS over HTTPS (AdGuard DNS by default, which also drops ad servers;
+  Mullvad, Cloudflare, Google and Quad9 are in Settings), so the network's DNS and DNS-based blocks don't apply.
+- **Ad blocker.** EasyList, EasyPrivacy and AdGuard Turkish, refreshed every few days. YouTube's own video ads
+  are muted and skipped. Click the shield to allow ads on a site you want to support, or turn it off in Settings.
+- **Bring your data.** On first launch it imports bookmarks, history, cookies (you stay signed in) and passwords
+  from Chrome, Edge, Brave, Opera, Vivaldi, Arc, Chromium, Firefox, Zen, LibreWolf, Waterfox, Floorp and Safari,
+  with a checkbox for each. Nothing leaves your computer.
+- **Passwords** are kept in the system's key store (Keychain, DPAPI, the Linux keyring). Pick a saved login when
+  you click a username or password field; export them again as CSV.
+- **Tabs, bookmarks, history, downloads and find on page**, with Chrome's shortcuts.
+
+## Screens
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/transparency.gif" alt="The opacity slider fading the window until the spreadsheet behind it shows through"></td>
+    <td width="50%"><img src="docs/panic.gif" alt="The panic key covering a playing video with a blank page, then bringing it back"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Fade it over your work</sub></td>
+    <td align="center"><sub>One key, and it's gone</sub></td>
+  </tr>
+  <tr>
+    <td><img src="docs/fill.gif" alt="Fill window mode: the player grows to fill the whole window"></td>
+    <td><img src="docs/settings.png" alt="Settings: VPN, panic key and action, lowest opacity"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>The video fills the window, subtitles included</sub></td>
+    <td align="center"><sub>Settings</sub></td>
+  </tr>
+</table>
+
+## Install
+
+Download the file for your system from the [latest release](https://github.com/SFWBrowser/SFW-Browser/releases/latest),
+or from [sfwbrowser.vercel.app](https://sfwbrowser.vercel.app), which picks the right one.
+
+| System | File | First run |
+| --- | --- | --- |
+| macOS 13+, Apple silicon and Intel | `SFW-Browser-macOS-<version>.zip` | Unzip, drag to Applications, then right-click › Open once |
+| Windows 10/11, x64 | `SFW-Browser-Setup-<version>.exe` | A setup wizard; SmartScreen: More info › Run anyway |
+| Linux, x64 | `SFW-Browser-<version>.AppImage` | `chmod +x SFW-Browser-*.AppImage` and run it |
+
+The apps are not signed with a paid certificate, which is why macOS and Windows ask once. If macOS still refuses:
+
+```sh
+xattr -dr com.apple.quarantine "/Applications/SFW Browser.app"
+```
+
+## Shortcuts
+
+Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
+
+| Shortcut | Action |
+|---|---|
+| Ctrl+T / Ctrl+Shift+T | New tab / reopen closed tab |
+| Ctrl+N | New window |
+| Ctrl+W / Ctrl+Shift+W | Close tab / close window |
+| Ctrl+L, F6 | Address bar |
+| Ctrl+R, F5 / Ctrl+Shift+R | Reload / reload ignoring cache |
+| Ctrl+F, Ctrl+G, F3, Shift+F3 | Find on page, next, previous |
+| Ctrl+D / Ctrl+Shift+O | Bookmark this page / bookmarks |
+| Ctrl+H / Ctrl+J | History / downloads |
+| Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 … Ctrl+9 | Switch tabs |
+| Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
+| Ctrl+Shift+F | Fill window with video (Esc to leave) |
+| F11 | Real fullscreen |
+| Alt+← / Alt+→ | Back / forward |
+| Ctrl+, | Settings |
+| ⌥⌘↑ / ⌥⌘↓, ⌥⌘T (macOS) | More opaque / more transparent, keep on top |
+
+Ctrl-click (⌘-click) a link to open it in a background tab; middle-click a tab to close it. Right-click the tab
+bar for New Tab, Reopen Closed Tab, History, Downloads and Find on Page.
+
+## Build
+
+The macOS app is native Swift and WebKit, in the repository's root:
+
+```sh
+./build.sh            # installs "SFW Browser.app" into /Applications
+./build.sh ~/Desktop  # or into another folder
+```
+
+It needs the Xcode command line tools (`swiftc`), and Go for the VPN helper (without Go it builds without the VPN).
+
+The Windows and Linux app is Electron, in [`desktop/`](desktop/README.md):
+
+```sh
+cd desktop
+npm install
+npm start            # run it
+npm run dist:win     # dist/SFW-Browser-Setup-<version>.exe
+npm run dist:linux   # dist/SFW-Browser-<version>.AppImage
+```
+
+Pushing a `v*` tag builds all three on GitHub Actions and attaches them to a release.
+
+The VPN uses [wireproxy](https://github.com/whyvl/wireproxy) (ISC licence), built from source, and
+[Tor](https://www.torproject.org) from the Tor Project's expert bundle, checked against pinned checksums. Both ship
+inside the app with their licences.
+
+## Tests
+
+```sh
+tests/run-import-test.sh       # importer, against fake browser profiles
+tests/run-filters-test.sh      # filter-list converter
+tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
+tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
+cd desktop && npm test && npm run test:app && node test/vpn.e2e.js
+```
+
+## Known limitations
+
+- The macOS build is tested most. Windows builds have been used on real machines; the Linux AppImage comes from CI
+  and has seen the least use.
+- On Linux the window manager decides about opacity, and some desktops only deliver the panic key while a browser
+  window has focus. Ubuntu 23.10 and later may block the AppImage sandbox (see Ubuntu's notes on unprivileged user
+  namespaces).
+- Chrome 127 and later lock cookies on Windows so that only Chrome can read them; after importing, sign in again
+  on those sites. Passwords usually still come across.
+- WARP is Cloudflare's free service and some networks block it. The browser then falls back to secure DNS and says
+  so in Settings; Tor is the other choice.
+
+Something wrong? [Open an issue](https://github.com/SFWBrowser/SFW-Browser/issues).
+
+## License
+
+[MIT](LICENSE). Cloudflare WARP, Tor, EasyList, EasyPrivacy and AdGuard are separate projects by their owners and
+are not affiliated with SafeForWork Browser.

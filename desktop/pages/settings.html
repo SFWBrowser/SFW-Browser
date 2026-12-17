@@ -1,0 +1,191 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>SFW Browser Settings</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style>
+  .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: baseline; }
+  .grid > .label { text-align: right; }
+  #record.on { outline: 2px solid #6ae; }
+</style></head>
+<body>
+<!-- Settings. With ?first=1 (first launch) only the panic part is shown. -->
+<div id="intro" hidden>
+  <h1>Set up your panic shortcut</h1>
+  <p class="note">Press it anywhere, even while another app is in front. You can change all of this later in Settings (Ctrl+,).</p>
+</div>
+
+<section class="full">
+  <div class="grid">
+    <span class="label">Lowest opacity:</span>
+    <div><select id="minOpacity"></select>
+      <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p></div>
+  </div>
+</section>
+
+<section class="full">
+  <label><input type="checkbox" id="adblock"> Block ads, trackers and ad pop-ups</label>
+  <p class="note"><span id="adStatus"></span> <button id="updateLists">Update Lists Now</button></p>
+  <p class="note">Ads pay for many of the sites you visit. On sites you want to support, click the shield in the toolbar to turn the
+    ad blocker off for that site only; click it again to block ads there again. Uses the public EasyList, EasyPrivacy and
+    AdGuard Turkish filter lists, refreshed every few days.</p>
+  <p class="note" id="allowed"></p>
+  <button id="clearAllowed">Block Everywhere Again</button>
+  <div class="grid" style="margin-top: 14px">
+    <span class="label">VPN:</span>
+    <div><select id="vpn"></select>
+      <p class="note" id="vpnStatus"></p>
+      <p class="note">Only this browser's traffic goes through the VPN; other apps are not affected. Sites see a Cloudflare
+        (or Tor) address instead of yours, and your network can't see which sites you visit.</p></div>
+    <span class="label">Secure DNS:</span>
+    <div><select id="dns"></select>
+      <p class="note">The browser looks up sites through this service over an encrypted connection (DNS over HTTPS) instead of
+        your network's DNS. This gets past DNS-based site blocks, and the ad-blocking services stop ads before any connection
+        is made. Only this browser is affected.</p></div>
+  </div>
+</section>
+
+<section>
+  <div class="grid">
+    <span class="label">Panic shortcut:</span>
+    <div><select id="key"></select> <button id="record">Record…</button>
+      <p class="note" id="freeNote"></p></div>
+    <span class="label">When pressed:</span>
+    <div>
+      <label><input type="radio" name="action" value="minimize"> <span id="minimizeText">Pause videos, mute sound and minimize</span></label>
+      <label><input type="radio" name="action" value="cover"> Pause videos, mute sound and show:</label>
+      <div class="indent">
+        <select id="coverKind">
+          <option value="google">Google's home page</option><option value="site">A website</option><option value="file">An HTML file</option>
+        </select>
+        <input type="text" id="coverSite" placeholder="https://example.com" size="26">
+        <span id="coverFileRow"><span id="coverFile" class="note"></span> <button id="chooseFile">Choose…</button></span>
+        <label id="keepRow" title="Keeps the chosen website or file loaded in the background, so when you press the panic shortcut it appears at once, as if it had been open all along, instead of loading from scratch. It may use a few MB more memory.">
+          <input type="checkbox" id="keepReady"> Keep ready <span class="note">Opens instantly; may use a few MB more memory.</span></label>
+      </div>
+      <label><input type="radio" name="action" value="quit"> Quit SFW Browser at once</label>
+      <p class="note">With the first two, press the shortcut again to bring everything back.</p>
+    </div>
+  </div>
+</section>
+
+<section class="full">
+  <span class="label">Your data:</span>
+  <button id="openImport">Import from Another Browser…</button>
+  <button id="importCSV">Import Passwords from CSV…</button>
+  <button id="exportCSV">Export Passwords to CSV…</button>
+</section>
+
+<p id="doneRow" hidden style="text-align: right"><button id="done">Done</button></p>
+
+<script>
+const $ = id => document.getElementById(id);
+const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
+const set = (key, value) => call('set', key, value);
+const first = new URLSearchParams(location.search).has('first');
+$('intro').hidden = !first;
+$('doneRow').hidden = !first;
+for (const s of document.querySelectorAll('section.full')) s.hidden = first;
+let s;
+
+for (let p = 10; p <= 90; p += 10) $('minOpacity').add(new Option(p + '%', p / 100));
+$('minOpacity').onchange = e => set('minOpacity', Number(e.target.value));
+$('adblock').onchange = e => set('adblock', e.target.checked);
+$('updateLists').onclick = () => call('updateLists');
+$('clearAllowed').onclick = () => call('clearAllowed');
+$('dns').onchange = e => set('dns', e.target.value);
+$('vpn').onchange = e => set('vpn', e.target.value);
+$('openImport').onclick = () => call('openImport');
+$('importCSV').onclick = () => call('importCSV');
+$('exportCSV').onclick = () => call('exportCSV');
+$('done').onclick = () => call('closeWindowOf');
+
+async function load() {
+  s = await call('settings');
+  $('minOpacity').value = String(s.minOpacity);
+  $('adblock').checked = s.adblock;
+  const when = s.adUpdated ? `, updated ${new Date(s.adUpdated).toLocaleString()}` : '';
+  $('adStatus').textContent = s.adStatus + (s.adStatus === 'Up to date' ? when : '');
+  $('allowed').textContent = s.allowed.length ? 'Ads allowed on: ' + s.allowed.join(', ') : '';
+  $('allowed').hidden = $('clearAllowed').hidden = !s.allowed.length;
+  if (!$('dns').options.length) for (const d of s.dnsChoices) $('dns').add(new Option(d.name, d.id));
+  $('dns').value = s.dns;
+  if (!$('vpn').options.length) for (const m of s.vpnChoices) $('vpn').add(new Option(m.name, m.id));
+  $('vpn').value = s.vpn;
+  $('vpnStatus').textContent = s.vpnStatus;
+  $('minimizeText').textContent = 'Pause videos, mute sound and minimize' + (s.platform === 'win32' ? ' to the taskbar' : '');
+  showAction();
+}
+
+// What the panic shortcut does.
+function showAction() {
+  for (const r of document.querySelectorAll('[name=action]')) r.checked = r.value === s.panicAction;
+  const cover = s.panicAction === 'cover', kind = s.coverKind;
+  $('coverKind').value = kind;
+  $('coverKind').disabled = $('coverSite').disabled = $('chooseFile').disabled = $('keepReady').disabled = !cover;
+  $('coverSite').hidden = kind !== 'site';
+  if (document.activeElement !== $('coverSite')) $('coverSite').value = s.coverSite;
+  $('coverFileRow').hidden = kind !== 'file';
+  $('coverFile').textContent = s.coverFile ? s.coverFile.split(/[\\/]/).pop() : 'No file chosen';
+  $('coverFile').title = s.coverFile;
+  $('keepRow').hidden = kind === 'google';
+  $('keepReady').checked = s.keepReady;
+}
+const change = async (key, value) => { s[key] = value; await set(key, value); showAction(); };
+for (const r of document.querySelectorAll('[name=action]')) r.onchange = () => change('panicAction', r.value);
+$('coverKind').onchange = async e => {
+  await change('coverKind', e.target.value);
+  if (s.coverKind === 'file' && !s.coverFile) pickFile();
+  if (s.coverKind === 'site') $('coverSite').focus();
+};
+const typedSite = () => { const v = $('coverSite').value.trim(); return v && !v.includes('://') ? 'https://' + v : v; };
+$('coverSite').oninput = () => { s.coverSite = typedSite(); set('coverSite', s.coverSite); };   // saved on every keystroke
+$('coverSite').onchange = () => { $('coverSite').value = typedSite(); };
+$('keepReady').onchange = e => change('keepReady', e.target.checked);
+async function pickFile() { s.coverFile = await call('pickCoverFile'); showAction(); }
+$('chooseFile').onclick = pickFile;
+
+// The shortcut: suggestions that are free on this computer, or record another.
+const label = a => a.replace('Control', 'Ctrl');
+async function loadKeys() {
+  const k = await call('panicChoices');
+  $('key').innerHTML = '';
+  for (const a of k.choices) $('key').add(new Option(label(a), a));
+  $('key').value = k.current;
+  $('freeNote').textContent = `Checked on this computer: ${k.free} of ${k.total} suggestions are free. Record… to use another.`;
+}
+$('key').onchange = async e => {
+  const why = await call('setPanicShortcut', e.target.value);
+  if (why) { alert(`${label(e.target.value)} is ${why}. Pick another shortcut.`); loadKeys(); }
+};
+const CODES = { Backquote: '`', Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Backslash: '\\', Semicolon: ';', Quote: "'",
+  Comma: ',', Period: '.', Slash: '/', Space: 'Space', Escape: 'Escape', Enter: 'Return', Tab: 'Tab', Backspace: 'Backspace', Delete: 'Delete',
+  Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right' };
+/** The key combination of a keydown, as an Electron accelerator, or null for a modifier on its own. */
+function accelerator(e) {
+  const c = e.code;
+  // Letters as the layout types them (Windows matches the letter, not the key's place: Turkish F, AZERTY).
+  const key = /^Key[A-Z]$/.test(c) ? (/^[a-z]$/i.test(e.key) ? e.key.toUpperCase() : c[3]) : /^Digit\d$/.test(c) ? c[5] : /^F\d{1,2}$/.test(c) ? c : CODES[c];
+  if (!key) return null;
+  const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && (s.platform === 'darwin' ? 'Command' : 'Super')];
+  return mods.filter(Boolean).concat(key).join('+');
+}
+let recording = false;
+$('record').onclick = () => {
+  recording = !recording;
+  $('record').classList.toggle('on', recording);
+  $('record').textContent = recording ? 'Press the new shortcut (Esc cancels)' : 'Record…';
+};
+document.addEventListener('keydown', async e => {
+  if (!recording) return;
+  e.preventDefault();
+  const a = accelerator(e);
+  if (!a) return;
+  $('record').click();   // stop recording
+  if (a === 'Escape') return;
+  const why = await call('setPanicShortcut', a);
+  if (why) alert(`${label(a)} is ${why}. Pick another shortcut.`);
+  loadKeys();
+}, true);
+
+sfwb.on('settings', load);
+load().then(loadKeys);
+</script>
+</body></html>

@@ -1,0 +1,11 @@
+<html><body style="margin:0">
+<header style="height:120px;background:#333;color:#fff">HEADER</header>
+<div id="float" style="position:fixed;right:10px;bottom:10px;width:150px;height:80px;background:red;z-index:99999">FLOAT</div>
+<div style="transform:translateZ(0);padding:40px">
+ <div id="player" style="position:relative;width:320px;height:180px;background:#111">
+  <video id="v" width="320" height="180"></video>
+  <div id="sub" style="position:absolute;bottom:20px;left:0;right:0;color:#fff;text-align:center">SUBTITLE</div>
+  <button id="fs" onclick="document.fullscreenElement?document.exitFullscreen():document.getElementById('player').requestFullscreen()">FS</button>
+ </div></div>
+<iframe id="ifr" src="inner.html" width="400" height="260"></iframe>
+</body></html>
