@@ -10,18 +10,20 @@ function setLang(l) {
 }
 document.getElementById('lang').onclick = () => setLang(document.documentElement.lang === 'tr' ? 'en' : 'tr');
 
-// The visitor's system, for the hero button and the highlighted card.
+// The visitor's system, for the hero button and the highlighted card. Each page has only some of these, so lookups are guarded.
 const ua = navigator.userAgent;
 const OS = /Windows/.test(ua) ? 'win' : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) ? 'mac' : /Linux|X11/.test(ua) && !/Android/.test(ua) ? 'linux' : null;
 const NAMES = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
 function showOS() {
-  document.querySelector('.os-name').textContent = OS ? (document.documentElement.lang === 'tr' ? `· ${NAMES[OS]}` : `for ${NAMES[OS]}`) : '';
+  const n = document.querySelector('.os-name');
+  if (n) n.textContent = OS ? (document.documentElement.lang === 'tr' ? `· ${NAMES[OS]}` : `for ${NAMES[OS]}`) : '';
 }
-if (OS) document.querySelector(`.os[data-os="${OS}"]`).classList.add('mine');
+if (OS) document.querySelector(`.os[data-os="${OS}"]`)?.classList.add('mine');
 
 // Download links come from the newest GitHub release; until it answers (or if it can't), they open the release page.
+// Only pages that show a version or a download link ask.
 const PICK = { mac: a => /macos.*\.zip$/i.test(a.name), win: a => /\.exe$/i.test(a.name), linux: a => /\.appimage$/i.test(a.name) };
-fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
+if (document.querySelector('.ver, .os, #hero-dl')) fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(rel => {
     for (const v of document.querySelectorAll('.ver')) v.textContent = rel.tag_name;
@@ -29,9 +31,12 @@ fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
       const a = rel.assets.find(ok);
       if (!a) continue;
       const card = document.querySelector(`.os[data-os="${os}"]`);
-      card.href = a.browser_download_url;
-      card.querySelector('.file').textContent = `${a.name} · ${(a.size / 1048576).toFixed(0)} MB`;
-      if (os === OS) document.getElementById('hero-dl').href = a.browser_download_url;
+      if (card) {
+        card.href = a.browser_download_url;
+        card.querySelector('.file').textContent = `${a.name} · ${(a.size / 1048576).toFixed(0)} MB`;
+      }
+      const hero = document.getElementById('hero-dl');
+      if (hero && os === OS) hero.href = a.browser_download_url;
     }
   })
   .catch(() => {});
