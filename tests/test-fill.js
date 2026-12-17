@@ -30,4 +30,23 @@ const assert=(c,m)=>{ if(!c){console.log('FAIL',m); process.exitCode=1} else con
  await p.keyboard.press('Escape'); await p.waitForTimeout(200);
  r=await p.evaluate(()=>document.getElementById('ifr').getBoundingClientRect().width); const r3=await f.evaluate(()=>document.fullscreenElement);
  console.log(r,r3); assert(r===404&&r3===null,'Escape in parent exits iframe fill and inner state');
+ // Absolutely placed video: covers the window at every shape, so object-fit centres it without cropping.
+ await p.goto('file://'+S+'/player-abs.html'); await p.waitForTimeout(200); await p.click('#fs');
+ for (const [w,h] of [[500,400],[900,300],[300,700]]) {
+   await p.setViewportSize({width:w,height:h}); await p.waitForTimeout(100);
+   r=await p.evaluate(()=>{const q=document.getElementById('v').getBoundingClientRect();return [q.x,q.y,q.width,q.height,getComputedStyle(document.getElementById('v')).objectFit]});
+   assert(r[0]===0&&r[1]===0&&r[2]===w&&r[3]===h&&r[4]==='contain',`absolute video covers ${w}x${h} window, object-fit contain: ${r}`);
+ }
+ // Whole-page fullscreen (YouTube): nothing is hidden, the page lays itself out; the toolbar toggle goes through its button.
+ await p.setViewportSize({width:500,height:400});
+ for (const how of ['button','toggle']) {
+   await p.goto('file://'+S+'/player-page.html'); await p.waitForTimeout(200);
+   if (how==='button') await p.click('.ytp-fullscreen-button'); else await p.evaluate(()=>window.__sfwbToggle());
+   await p.waitForTimeout(100);
+   r=await p.evaluate(()=>{const v=document.getElementById('v'),q=v.getBoundingClientRect();return [q.width,q.height,getComputedStyle(v).visibility,document.fullscreenElement===document.documentElement]});
+   assert(r[0]===500&&r[1]===400&&r[2]==='visible'&&r[3],`page fullscreen via ${how}: video visible and fills window: ${r}`);
+   await p.keyboard.press('Escape'); await p.waitForTimeout(100);
+   r=await p.evaluate(()=>[document.getElementById('v').getBoundingClientRect().width,document.fullscreenElement]);
+   assert(r[0]===320&&r[1]===null,`page fullscreen via ${how}: Escape restores`);
+ }
  await b.close();})();

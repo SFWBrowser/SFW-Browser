@@ -1,5 +1,6 @@
 // Runs in every frame of every view, before the page's own scripts.
-// The browser's own sfwb:// pages get a bridge to the main process; websites get the fill-window, login and ad-skip scripts.
+// The browser's own sfwb:// pages get a bridge to the main process; websites get the fill-window, login, ad-skip and
+// subtitle scripts.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const LOGIN_WORLD = 1001;   // a separate script world: the page can't see or call anything in it
@@ -13,12 +14,10 @@ if (location.protocol === 'sfwb:') {
   const s = ipcRenderer.sendSync('sfwb:scripts');
   // fill.js replaces the Fullscreen API, so it must run in the page's own world, before the page does.
   webFrame.executeJavaScript(s.fill);
-  if (s.login) {
-    // login.js was written for WebKit's message handlers; this gives it the same shape, in its own world only.
-    contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', {
-      messageHandlers: { sfwbLogin: { postMessage: msg => ipcRenderer.invoke('sfwb:login', msg) } },
-    });
-    webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code: s.login }]);
-  }
-  if (s.adskip) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code: s.adskip }]);
+  // login.js and subs.js were written for WebKit's message handlers; this gives them the same shape, in their own world only.
+  const handlers = {};
+  if (s.login) handlers.sfwbLogin = { postMessage: msg => ipcRenderer.invoke('sfwb:login', msg) };
+  if (s.subs) handlers.sfwbSubs = { postMessage: msg => ipcRenderer.invoke('sfwb:subs', msg) };
+  if (s.login || s.subs) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', { messageHandlers: handlers });
+  for (const code of [s.login, s.adskip, s.subs]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
 }

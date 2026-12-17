@@ -63,6 +63,8 @@ enum AdBlock {
     // MARK: lists
 
     static var store: WKContentRuleListStore { WKContentRuleListStore.default() }
+    /// Raise when FilterConverter changes what it makes, so lists compiled by an older build are made again.
+    static let converterVersion = 2
     static var dir: URL {
         let d = supportDir.appendingPathComponent("Filters")
         try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -83,7 +85,8 @@ enum AdBlock {
             status = found.isEmpty ? "Not loaded yet" : "Up to date"
             changed()
             ready()
-            if found.count < ids.count || found.isEmpty || Date().timeIntervalSince(lastUpdate ?? .distantPast) > refreshEvery { update() }
+            if found.count < ids.count || found.isEmpty || Date().timeIntervalSince(lastUpdate ?? .distantPast) > refreshEvery
+                || defaults.integer(forKey: "adblockConverter") != converterVersion { update() }
         }
     }
 
@@ -134,6 +137,7 @@ enum AdBlock {
             lists = ids.compactMap { compiled[$0] }
             defaults.set(ids, forKey: "adblockLists")
             defaults.set(Date(), forKey: "adblockUpdated")
+            defaults.set(converterVersion, forKey: "adblockConverter")
             status = "Up to date"
             changed()
         }

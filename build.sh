@@ -15,7 +15,9 @@ else
   swiftc -O -o "$APP/Contents/MacOS/SFWB" *.swift
 fi
 cp *.js "$APP/Contents/Resources/"
-# App icon from icon/icon.png (drawn by icon/make-icon.swift).
+# Headings font (Bagel Fat One, SIL OFL) and the chameleon for the Settings and bookmark manager windows.
+cp brand/* "$APP/Contents/Resources/"
+# App icon from icon/icon.png (the SFWB glass wordmark, 1024 px with the macOS margin).
 if [ ! -f build/AppIcon.icns ] || [ icon/icon.png -nt build/AppIcon.icns ]; then
   mkdir -p build && rm -rf build/AppIcon.iconset && mkdir build/AppIcon.iconset
   for s in 16 32 128 256 512; do
@@ -78,7 +80,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>SFWB</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.3.3}</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.4.0}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>

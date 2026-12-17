@@ -13,9 +13,11 @@ enum FilterConverter {
 
     static let types: [String: String] = [
         "script": "script", "image": "image", "stylesheet": "style-sheet", "css": "style-sheet", "font": "font",
-        "media": "media", "xmlhttprequest": "raw", "xhr": "raw", "other": "raw", "subdocument": "document",
-        "frame": "document", "popup": "popup", "websocket": "raw", "ping": "raw", "object": "raw",
+        "media": "media", "xmlhttprequest": "raw", "xhr": "raw", "other": "other", "subdocument": "document",
+        "frame": "document", "popup": "popup", "websocket": "websocket", "ping": "ping", "object": "other",
     ]
+    // ping, websocket and other keep their own WebKit types (macOS 12+): as "raw" they also matched every XHR and fetch,
+    // so EasyPrivacy's `*$ping,third-party` blocked all third-party XHR, the video segments of HLS players included.
     static let ignorableOptions: Set<String> = ["important", "collapse", "~collapse", "all", "match-case"]
     static let badSelector = [":-abp-", ":contains(", ":xpath(", ":style(", ":remove(", ":upward(", ":matches-", ":has-text(",
                               ":min-text-length", ":watch-attr", ":others(", ":if(", ":if-not(", ":nth-ancestor(", "+js("]

@@ -19,14 +19,15 @@ app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|SFWBrowser|sfw
 const isMac = process.platform === 'darwin';
 const PRELOAD = path.join(__dirname, 'preload.js');
 const HOME = 'https://www.google.com';
-const BAR_HEIGHT = 62, REVEAL_ZONE = 6;
+const BAR_HEIGHT = 62, BOOKMARKS_HEIGHT = 27, REVEAL_ZONE = 6;
 const BLANK = 'data:text/html,<body style="background:%23000">';
 // Linux: under Wayland a window can't read the pointer, move itself or stay on top; XWayland can.
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
 // WebRTC would otherwise send UDP around the VPN and show sites the real address.
 app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
 const script = name => fs.readFileSync(path.join(__dirname, 'inject', name), 'utf8');
-const SCRIPTS = { fill: script('fill.js'), login: script('login.js'), adskip: script('adskip.js') };
+const SCRIPTS = { fill: script('fill.js'), login: script('login.js'), adskip: script('adskip.js'), subs: script('subs.js') };
+const SCRIPT_WORLD = 1001;   // preload.js runs login.js, adskip.js and subs.js in this world
 
 // MARK: storage (JSON files in the user data folder)
 
@@ -98,7 +99,25 @@ function addHistory(url, title) {
   }
   dirty('history');
 }
-const candidates = () => store.bookmarks.map(b => b.url).concat(store.history.map(h => h.url).reverse());
+const candidates = () => lib.bmLinks(store.bookmarks).map(b => b.url).concat(store.history.map(h => h.url).reverse());
+
+// MARK: bookmarks (a tree in lib.js; the root is the bookmarks bar)
+
+const barShown = () => S.bookmarksBar ?? true;
+const bookmarkFor = url => lib.bmLinks(store.bookmarks).find(b => b.url === url);
+const webURL = u => typeof u === 'string' && /^https?:\/\//i.test(u);
+let lastRemoved = null;   // for undo in the bookmark manager
+/** Saves, and shows the change in every toolbar (its bar and star) and bookmark manager. */
+function bookmarksChanged() {
+  dirty('bookmarks');
+  for (const w of wins) { w.bar.webContents.send('sfwb:bookmarks', store.bookmarks); w.pushState(); }
+  for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://bookmarks')) wc.send('sfwb:bookmarks', store.bookmarks);
+}
+function toggleBookmarksBar() {
+  S.bookmarksBar = !barShown();
+  dirty('settings');
+  for (const w of wins) { w.barState({ busy: w.barBusy }); w.pushState(); }
+}
 
 // MARK: downloads
 
@@ -167,7 +186,7 @@ class Win {
     this.current = 0;
     this.barShown = false;
     this.barBusy = false;
-    this.barHeight = BAR_HEIGHT;
+    this.barHeight = this.baseHeight();
     this.cover = this.readyCover = null;
     this.bar = viewFor('sfwb://bar', true);
     this.find = viewFor('sfwb://find', true);
@@ -188,7 +207,12 @@ class Win {
     this.win.on('moved', saveBounds);
     this.win.on('focus', () => { lastWin = this; });
     // Restoring a window that panic minimized brings everything back, as the shortcut would.
-    this.win.on('restore', () => { if (panicked) togglePanic(); });
+    this.win.on('restore', () => { if (panicked) togglePanic(); else this.updateSubs(); });
+    // The opaque subtitle copy goes the moment the window does, and comes back with it.
+    this.win.on('minimize', () => this.hideSubs());
+    this.win.on('hide', () => this.hideSubs());
+    this.win.on('show', () => this.updateSubs());
+    this.win.on('move', () => this.layoutSubs());
     this.win.on('closed', () => this.closed());
     // Windows: a right-click on the toolbar's drag area shows the tab bar menu, not the system one.
     this.win.on('system-context-menu', e => { e.preventDefault(); this.tabMenu(); });
@@ -212,6 +236,7 @@ class Win {
     this.find.setBounds({ x: Math.max(0, w - 350), y: 10, width: Math.min(340, w), height: 44 });
     this.cover?.setBounds(full);
     this.readyCover?.setBounds(full);
+    this.layoutSubs();
   }
 
   // MARK: tabs
@@ -240,6 +265,15 @@ class Win {
     wc.on('found-in-page', (_e, r) => this.find.webContents.send('sfwb:found', r));
     wc.on('render-process-gone', (_e, d) => { if (d.reason === 'crashed') wc.reload(); });
     wc.on('context-menu', (_e, p) => this.pageMenu(v, p));
+    // A bookmark of this page takes its icon.
+    wc.on('page-favicon-updated', (_e, icons) => {
+      const icon = icons.find(i => webURL(i) || (i.startsWith('data:image/') && i.length < 20000));
+      wc.favicon = icon;
+      const b = icon && bookmarkFor(wc.getURL());
+      if (b && b.icon !== icon) { b.icon = icon; bookmarksChanged(); }
+    });
+    // A click on the page closes the toolbar's popovers (focus alone can't tell: a reload moves it to the page too).
+    wc.on('input-event', (_e, i) => { if (i.type === 'mouseDown' && this.barBusy) this.bar.webContents.send('sfwb:pageClick'); });
     if (url) wc.loadURL(url);
     if (select) this.select(index); else this.pushState();
     return v;
@@ -253,6 +287,7 @@ class Win {
     this.win.contentView.addChildView(this.shown, 0);   // below the toolbar and covers
     this.layout();
     this.pushState();
+    this.updateSubs();
     if (['', 'about:blank'].includes(this.wc.getURL()) && !this.wc.isLoading()) this.focusAddress(); else this.wc.focus();
   }
 
@@ -301,10 +336,10 @@ class Win {
     const enabled = S.adblock ?? true;
     this.bar.webContents.send('sfwb:state', {
       url: url === 'about:blank' ? '' : url,
-      shield: { on, tip: !enabled ? 'The ad blocker is off. Click to turn it on.'
-        : on ? `Blocking ads${site ? ' on ' + site : ''}. Click to allow ads on this site, to support it.`
-          : `Ads are allowed on ${site || 'this site'}. Click to block them again.` },
+      shield: { on, site, tip: (!enabled ? 'The ad blocker is off.' : on ? `Blocking ads${site ? ' on ' + site : ''}.`
+        : `Ads are allowed on ${site || 'this site'}.`) + ' Click for the ad blocker, VPN and DNS.' },
       opacity: this.win.getOpacity(), minOpacity: S.minOpacity ?? 0.5, onTop: this.win.isAlwaysOnTop(),
+      bookmarksBar: barShown(), canBookmark: webURL(url), bookmarked: !!bookmarkFor(url),
     });
     this.pushTabs();
   }
@@ -315,7 +350,8 @@ class Win {
       { label: 'Reopen Closed Tab', enabled: closedTabs.length > 0, click: () => this.reopenTab() },
       { type: 'separator' },
       { label: 'History', click: () => this.showPage('history') },
-      { label: 'Bookmarks', click: () => this.showPage('bookmarks') },
+      { label: 'Bookmark Manager', click: () => this.showPage('bookmarks') },
+      { label: barShown() ? 'Hide Bookmarks Bar' : 'Show Bookmarks Bar', click: () => { toggleBookmarksBar(); this.showBar(); } },
       { label: 'Downloads', click: () => this.showPage('downloads') },
       { label: 'Find on Page', click: () => this.showFind() },
       { type: 'separator' },
@@ -354,15 +390,28 @@ class Win {
     if (i >= 0) { this.select(i); this.wc.reload(); } else this.addTab(`sfwb://${name}`, true, this.current + 1);
   }
 
-  toggleBookmark() {
-    const url = this.wc.getURL();
-    if (!/^https?:/.test(url)) { shell.beep(); return; }
-    const i = store.bookmarks.findIndex(b => b.url === url);
-    if (i >= 0) store.bookmarks.splice(i, 1);
-    else store.bookmarks.push({ title: this.wc.getTitle() || url, url, folder: '', date: Date.now() });
-    dirty('bookmarks');
+  /** Ctrl+D: the star's panel, as if the star were clicked. */
+  starPanel() {
+    if (!webURL(this.wc.getURL())) { shell.beep(); return; }
     this.showBar();
-    this.bar.webContents.send('sfwb:toast', i >= 0 ? 'Bookmark removed' : 'Bookmarked');
+    this.bar.webContents.focus();
+    this.bar.webContents.send('sfwb:star');
+  }
+  /** Bookmarks the page (on the bar, at the end) unless it is already; returns its bookmark. */
+  bookmarkPage() {
+    const url = this.wc.getURL();
+    if (!webURL(url)) return null;
+    let b = bookmarkFor(url), added = false;
+    if (!b) {
+      b = lib.bmAdd(store.bookmarks, 'bar', { title: this.wc.getTitle() || url, url, icon: this.wc.favicon });
+      added = true;
+      bookmarksChanged();
+    }
+    return { id: b.id, title: b.title, parent: lib.bmFind(store.bookmarks, b.id).parent.id, added };
+  }
+  openURL(url, background) {
+    if (!webURL(url)) return;
+    if (background) this.addTab(url, false, this.current + 1); else { this.wc.loadURL(url); this.wc.focus(); }
   }
 
   // MARK: toolbar
@@ -389,7 +438,9 @@ class Win {
     } else { shell.beep(); return; }
     dirty('settings');
     adChanged();
-    this.wc.reload();
+    const panelFocused = this.bar.webContents.isFocused();
+    this.wc.reload();   // this moves the focus to the page; the shield panel keeps it
+    if (panelFocused) this.wc.once('did-navigate', () => { if (this.barBusy) this.bar.webContents.focus(); });
   }
 
   setOpacity(v) {
@@ -397,6 +448,7 @@ class Win {
     this.win.setOpacity(v);   // no effect on Linux
     S.opacity = v;
     dirty('settings');
+    this.updateSubs();
   }
 
   togglePin() {
@@ -466,9 +518,11 @@ class Win {
     this.win.contentView.removeChildView(this.bar);   // a hidden view's drag area could still move the window on Windows
     if (hadFocus) this.wc.focus();
   }
+  baseHeight() { return BAR_HEIGHT + (barShown() ? BOOKMARKS_HEIGHT : 0); }
   barState({ busy, height }) {
     this.barBusy = !!busy;
-    const h = Math.max(BAR_HEIGHT, Math.min(200, Number(height) || BAR_HEIGHT));
+    const base = this.baseHeight();
+    const h = Math.max(base, Math.min(480, this.win.getContentBounds().height, Number(height) || base));   // room for the open panels
     if (h !== this.barHeight) { this.barHeight = h; this.layout(); }
   }
 
@@ -502,6 +556,7 @@ class Win {
     v.setVisible(true);
     this.win.contentView.addChildView(v);
     this.cover = v;
+    this.hideSubs();
     this.opacityBeforeCover = this.win.getOpacity();
     this.win.setOpacity(1);
     this.barShown = false;
@@ -518,7 +573,69 @@ class Win {
     else { this.win.contentView.removeChildView(v); v.webContents.close(); }
     this.cover = null;
     this.win.setOpacity(this.opacityBeforeCover ?? 1);
+    this.updateSubs();
     this.wc.focus();
+  }
+
+  // MARK: opaque subtitles. The window's opacity fades everything in it, so the subtitles a page draws as text
+  // (found by subs.js) are copied into a click-through child window that isn't faded, placed exactly over them.
+  /** Whether the current tab should look for subtitles: setting on, window faded, nothing covering it. */
+  subsWanted() { return !!S.opaqueSubs && this.win.getOpacity() < 0.999 && !this.cover && !panicked; }
+  /** Whether the copy shows now: also while the window is on screen (it keeps its lines while minimized). */
+  subsActive() { return this.subsWanted() && this.win.isVisible() && !this.win.isMinimized(); }
+  /** Tells the current tab whether to look for subtitles, and shows or hides the copy. */
+  updateSubs() {
+    const on = this.subsWanted(), wc = this.tab?.webContents;
+    for (const t of new Set([this.subsTab, wc])) {
+      if (t && !t.isDestroyed()) t.executeJavaScriptInIsolatedWorld(SCRIPT_WORLD, [{ code: `window.__sfwbSubs && window.__sfwbSubs.enable(${on && t === wc})` }]).catch(() => {});
+    }
+    if (this.subsTab !== wc || !on) this.subsLines = [];
+    this.subsTab = wc;
+    this.layoutSubs();
+  }
+  /** subs.js in the current tab reports its subtitles (CSS px of the visual viewport, and that viewport's scale). */
+  showSubs(msg) {
+    const num = x => typeof x === 'number' && Number.isFinite(x);
+    const rect = r => Array.isArray(r) && r.length === 4 && r.every(num);
+    const color = c => Array.isArray(c) && c.length === 4 && c.every(num);
+    this.subsLines = msg.subs.slice(0, 60).filter(l => l && typeof l.text === 'string' && l.text && rect([l.x, l.y, l.w, l.h])
+      && num(l.font?.size) && l.font.size > 0 && color(l.color) && Array.isArray(l.shadows) && l.shadows.every(x => Array.isArray(x) && x.length === 7 && x.every(num))
+      && (!l.bg || color(l.bg)) && (!l.bgRect || rect(l.bgRect)) && (!l.clip || rect(l.clip)))
+      .map(l => ({ text: l.text.slice(0, 500), x: l.x, y: l.y, w: l.w, h: l.h, color: l.color, shadows: l.shadows.slice(0, 8),
+        font: { size: Math.min(l.font.size, 400), weight: Number(l.font.weight) || 400, italic: !!l.font.italic, family: String(l.font.family || '').slice(0, 300) },
+        bg: l.bg || null, bgRect: l.bg && l.bgRect || null, radius: num(l.radius) ? Math.min(Math.max(l.radius, 0), 100) : 0, clip: l.clip || null }));
+    this.subsScale = num(msg.scale) && msg.scale > 0 && msg.scale < 20 ? msg.scale : 1;
+    this.layoutSubs();
+  }
+  hideSubs() { if (this.subs && !this.subs.isDestroyed() && this.subs.isVisible()) this.subs.hide(); }
+  layoutSubs() {
+    if (!this.subsLines?.length || !this.subsActive()) { this.hideSubs(); return; }
+    const k = this.wc.getZoomFactor() * this.subsScale, b = this.win.getContentBounds();
+    // The copy's window covers the lines and their backgrounds, with room for shadows, within the page.
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    for (const l of this.subsLines) {
+      let r = [l.x, l.y, l.x + l.w, l.y + l.h];
+      if (l.bgRect) r = [Math.min(r[0], l.bgRect[0]), Math.min(r[1], l.bgRect[1]), Math.max(r[2], l.bgRect[0] + l.bgRect[2]), Math.max(r[3], l.bgRect[1] + l.bgRect[3])];
+      if (l.clip) r = [Math.max(r[0], l.clip[0]), Math.max(r[1], l.clip[1]), Math.min(r[2], l.clip[0] + l.clip[2]), Math.min(r[3], l.clip[1] + l.clip[3])];
+      const room = Math.max(0, ...l.shadows.map(s => Math.abs(s[0]) + Math.abs(s[1]) + s[2] * 2)) + 4;
+      if (r[2] > r[0] && r[3] > r[1]) { x0 = Math.min(x0, r[0] - room); y0 = Math.min(y0, r[1] - room); x1 = Math.max(x1, r[2] + room); y1 = Math.max(y1, r[3] + room); }
+    }
+    const X0 = Math.floor(b.x + Math.max(0, x0 * k)), Y0 = Math.floor(b.y + Math.max(0, y0 * k));
+    const X1 = Math.ceil(b.x + Math.min(b.width, x1 * k)), Y1 = Math.ceil(b.y + Math.min(b.height, y1 * k));
+    if (!(X1 > X0 && Y1 > Y0)) { this.hideSubs(); return; }
+    if (!this.subs || this.subs.isDestroyed()) {
+      this.subs = new BrowserWindow({ parent: this.win, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+        focusable: false, skipTaskbar: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
+        fullscreenable: false, webPreferences: { sandbox: true } });
+      this.subs.setIgnoreMouseEvents(true);
+      this.subsReady = this.subs.webContents.loadURL('sfwb://subs').catch(() => {});
+    }
+    const win = this.subs, frame = { lines: this.subsLines, k, dx: b.x - X0, dy: b.y - Y0 };
+    win.setBounds({ x: X0, y: Y0, width: X1 - X0, height: Y1 - Y0 });
+    win.setAlwaysOnTop(this.win.isAlwaysOnTop(), 'floating');
+    this.subsReady.then(() => win.isDestroyed() ? null : win.webContents.executeJavaScript(`render(${JSON.stringify(frame)})`)).then(() => {
+      if (!win.isDestroyed() && win === this.subs && this.subsActive() && this.subsLines.length && !win.isVisible()) win.showInactive();
+    }).catch(() => {});
   }
 
   // MARK: keys (Chrome's Windows shortcut set). Run for every view, so they work while a page has focus.
@@ -537,8 +654,9 @@ class Win {
         g: () => this.findAgain(!sh),
         h: () => this.showPage('history'),
         j: () => this.showPage('downloads'),
-        d: () => this.toggleBookmark(),
+        d: () => this.starPanel(),
         o: () => sh && this.showPage('bookmarks'),
+        b: sh && (() => { toggleBookmarksBar(); this.showBar(); }),
         Tab: () => this.nextTab(sh ? -1 : 1),
         PageDown: () => this.nextTab(1),
         PageUp: () => this.nextTab(-1),
@@ -561,6 +679,7 @@ class Win {
   }
 
   closed() {
+    if (this.subs && !this.subs.isDestroyed()) this.subs.destroy();
     clearInterval(this.timer);
     clearTimeout(this.hideTimer);
     for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
@@ -597,11 +716,13 @@ function togglePanic() {
       for (const t of w.tabs) t.webContents.setAudioMuted(false);
       w.hideCover();
       if (w.win.isMinimized()) w.win.restore();
+      w.updateSubs();
     }
     for (const p of hiddenByPanic.splice(0)) if (!p.isDestroyed()) p.show();
     lastWin?.win.focus();
     return;
   }
+  for (const w of wins) w.hideSubs();   // first, before anything else moves
   const action = S.panicAction || 'minimize';
   if (action === 'quit') { try { vpn.stop(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
@@ -688,15 +809,15 @@ async function runImport(sender, index, kinds) {
   const data = await importer.read(src, kinds, { progress: (t, f) => progress(t, f * 0.5) });
   const done = [];
   if (kinds.includes('bookmarks')) {
-    const have = new Set(store.bookmarks.map(b => b.url));
+    const have = new Set(lib.bmLinks(store.bookmarks).map(b => b.url));
     let n = 0;
     for (const b of data.bookmarks) {
       if (have.has(b.url) || !/^https?:/i.test(b.url)) continue;   // no javascript: bookmarklets
       have.add(b.url);
-      store.bookmarks.push({ title: b.title, url: b.url, folder: b.folder ? `${src.browser}/${b.folder}` : src.browser, date: Date.now() });
+      lib.bmAdd(store.bookmarks, lib.bmFolderPath(store.bookmarks, b.folder ? `${src.browser}/${b.folder}` : src.browser).id, { title: b.title, url: b.url });
       n++;
     }
-    dirty('bookmarks');
+    bookmarksChanged();
     done.push(`${n} bookmarks`);
   }
   if (kinds.includes('history')) {
@@ -737,6 +858,7 @@ const SETTABLE = {
   dns: () => { applyDNS(); if (vpn.running()) vpn.restart(); },   // the tunnel asks the chosen DNS service too
   vpn: () => vpn.restart(),
   panicAction: prepareCovers, coverKind: prepareCovers, coverSite: prepareCovers, keepReady: prepareCovers,
+  opaqueSubs: () => { for (const w of wins) w.updateSubs(); },
 };
 function prepareCovers() { for (const w of wins) w.prepareCover(); }
 
@@ -752,12 +874,13 @@ const api = {
   selectTab: ({ w }, i) => w.select(i),
   closeTab: ({ w }, i) => w.closeTab(i),
   toggleFill: ({ w }) => w.toggleFill(),
-  toggleShield: ({ w }) => w.toggleShield(),
+  toggleShield: ({ w }) => w.toggleShield(),   // the shield panel's "On <site>" switch
   setOpacity: ({ w }, v) => w.setOpacity(Number(v)),
   togglePin: ({ w }) => w.togglePin(),
   tabMenu: ({ w }) => w.tabMenu(),
   barState: ({ w }, s) => w.barState(s || {}),
   complete: ({ w }, text) => lib.complete(String(text), candidates()),
+  toggleMaximize: ({ w }) => w.win.isMaximized() ? w.win.unmaximize() : w.win.maximize(),   // a double click on the tab bar
   focusPage: ({ w }) => w.wc.focus(),
   moveBy: ({ w }, dx, dy) => { const [x, y] = w.win.getPosition(); w.win.setPosition(x + Math.round(dx), y + Math.round(dy)); },
   // find bar
@@ -766,13 +889,40 @@ const api = {
   // history, bookmarks, downloads
   history: () => store.history.slice().reverse(),
   clearHistory: () => { store.history = []; dirty('history'); },
+  // bookmarks: the bar, the star's panel and the bookmark manager
   bookmarks: () => store.bookmarks,
+  bookmarkPage: ({ w }) => w.bookmarkPage(),
+  bmAdd: (_, parentId, index, item) => {
+    const folder = !item?.url;
+    if (!folder && !webURL(item.url)) throw new Error('not a web address');
+    const n = lib.bmAdd(store.bookmarks, String(parentId), folder ? { title: item?.title, children: [] } : { title: item.title, url: item.url }, index);
+    if (n) bookmarksChanged();
+    return n?.id ?? null;
+  },
+  bmMove: (_, id, parentId, index) => { const ok = lib.bmMove(store.bookmarks, String(id), String(parentId), index); if (ok) bookmarksChanged(); return ok; },
+  bmUpdate: (_, id, { title, url } = {}) => {
+    const n = lib.bmFind(store.bookmarks, String(id))?.node;
+    if (!n || n.id === 'bar') return false;
+    if (typeof title === 'string' && title.trim()) n.title = title.trim();
+    if (url !== undefined && n.url) { if (!webURL(url)) throw new Error('not a web address'); n.url = url; }
+    bookmarksChanged();
+    return true;
+  },
+  bmRemove: (_, id) => { const r = lib.bmRemove(store.bookmarks, String(id)); if (r) { lastRemoved = r; bookmarksChanged(); } return !!r; },
+  bmUndo: () => { if (!lastRemoved) return false; lib.bmRestore(store.bookmarks, lastRemoved); lastRemoved = null; bookmarksChanged(); return true; },
+  openURL: ({ w }, url, background) => w.openURL(url, !!background),
+  openAll: ({ w }, id) => {
+    const f = lib.bmFind(store.bookmarks, String(id))?.node;
+    for (const b of (f?.children || []).filter(c => webURL(c.url)).reverse()) w.addTab(b.url, false, w.current + 1);
+  },
+  toggleBookmarksBar: ({ w }) => { toggleBookmarksBar(); w.showBar(); },
+  openBookmarkManager: ({ w }) => { w.showPage('bookmarks'); w.win.focus(); },
   downloads: () => downloadList(),
   reveal: (_, i) => downloads[i] && shell.showItemInFolder(downloads[i].path),
   openDownloads: () => shell.openPath(app.getPath('downloads')),
   // settings
   settings: () => ({
-    minOpacity: S.minOpacity ?? 0.5, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
+    minOpacity: S.minOpacity ?? 0.5, opaqueSubs: !!S.opaqueSubs, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
     allowed: S.adblockAllow || [], dns: S.dns || 'adguard', dnsChoices: lib.DNS_CHOICES,
     vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(),
     panicAction: S.panicAction || 'minimize', coverKind: S.coverKind || 'google', coverSite: S.coverSite || '', coverFile: S.coverFile || '',
@@ -784,6 +934,7 @@ const api = {
     dirty('settings');
     SETTABLE[key]();
   },
+  openSettings: () => { openSettings(false); },
   updateLists: () => { adblock.update(); },
   clearAllowed: () => { S.adblockAllow = []; dirty('settings'); adChanged(); },
   panicChoices: () => {
@@ -835,7 +986,16 @@ ipcMain.on('sfwb:scripts', e => {
   const f = e.senderFrame, url = f?.url || '';
   const web = /^https?:/.test(f?.origin || '') && owner.has(e.sender);
   e.returnValue = { fill: SCRIPTS.fill, login: web ? SCRIPTS.login : null,
-    adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null };
+    adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null, subs: web ? SCRIPTS.subs : null };
+});
+
+// subs.js: the top frame of the current tab asks whether to look for subtitles, and reports what it finds.
+ipcMain.handle('sfwb:subs', (e, msg) => {
+  const w = owner.get(e.sender);
+  if (!w || e.senderFrame?.parent || e.sender !== w.wc) return null;
+  if (msg?.ask) return w.subsWanted();
+  if (Array.isArray(msg?.subs)) w.showSubs(msg);
+  return null;
 });
 
 // Login autofill: answers only for the frame's real origin, never for a host the page names.
@@ -853,10 +1013,10 @@ function applyDNS() {
   app.configureHostResolver(c.url ? { secureDnsMode: 'secure', secureDnsServers: [c.url] } : { secureDnsMode: 'off' });
 }
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 function servePage(req) {
   const u = new URL(req.url);
-  const name = u.pathname.length > 1 ? path.basename(u.pathname) : (['history', 'bookmarks'].includes(u.host) ? 'list' : u.host) + '.html';
+  const name = u.pathname.length > 1 ? path.basename(u.pathname) : (u.host === 'history' ? 'list' : u.host) + '.html';
   const f = path.join(__dirname, 'pages', name);
   if (!fs.existsSync(f)) return new Response('Not found', { status: 404 });
   return new Response(fs.readFileSync(f), { headers: {
@@ -876,10 +1036,16 @@ else {
     if (urls.length && lastWin) { urls.forEach(u => lastWin.addTab(u)); lastWin.win.focus(); } else new Win(urls);
   });
   app.whenReady().then(async () => {
-    store = { settings: load('settings.json', {}), history: load('history.json', []), bookmarks: load('bookmarks.json', []) };
+    const oldBookmarks = load('bookmarks.json', []);
+    // Version 1 (a flat list) is kept beside the new tree, in case anyone wants it back.
+    if (Array.isArray(oldBookmarks) && oldBookmarks.length && !fs.existsSync(file('bookmarks-v1.json'))) fs.copyFileSync(file('bookmarks.json'), file('bookmarks-v1.json'));
+    store = { settings: load('settings.json', {}), history: load('history.json', []), bookmarks: lib.bmMigrate(oldBookmarks) };
     S = store.settings;
     // On Windows and Linux no menu, so no stray accelerators; on macOS (for development) the standard Edit menu for copy and paste.
-    Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }]) : null);
+    Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [
+      { label: 'Show or Hide Bookmarks Bar', accelerator: 'Ctrl+Shift+B', registerAccelerator: false, click: () => { toggleBookmarksBar(); lastWin?.showBar(); } },
+      { label: 'Bookmark Manager', accelerator: 'Ctrl+Shift+O', registerAccelerator: false, click: () => lastWin?.showPage('bookmarks') },
+    ] }]) : null);
     protocol.handle('sfwb', servePage);
     applyDNS();
     session.defaultSession.on('will-download', onDownload);

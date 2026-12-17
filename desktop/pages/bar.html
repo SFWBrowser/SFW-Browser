@@ -3,9 +3,12 @@
 <style>
   /* The toolbar overlay: tabs and tools, shown over the top of the page while the pointer is there. */
   html, body { margin: 0; background: transparent; overflow: hidden; font: 12px system-ui, "Segoe UI", sans-serif; color: #eee; user-select: none; }
-  #bar { height: 62px; box-sizing: border-box; padding: 6px 10px; background: rgba(32, 32, 34, .94); display: flex; flex-direction: column; gap: 5px;
+  :root { --bh: 62px; }
+  body.bm { --bh: 89px; }   /* with the bookmarks bar: BAR_HEIGHT + BOOKMARKS_HEIGHT in main.js */
+  #bar { height: var(--bh); box-sizing: border-box; padding: 6px 10px; background: rgba(32, 32, 34, .94); display: flex; flex-direction: column; gap: 5px;
     -webkit-app-region: drag; animation: in .12s ease-out; }
   @keyframes in { from { opacity: 0; } }
+  [hidden] { display: none !important; }
   .row { display: flex; align-items: center; gap: 4px; height: 22px; min-width: 0; }
   #tools { gap: 6px; height: 24px; }
   /* Windows sends no right-click from a system drag area, so the tab row moves the window through the pointer code below. */
@@ -22,13 +25,75 @@
   .tab button { width: 14px; height: 14px; border-radius: 3px; }
   .tab button svg { width: 9px; height: 9px; }
   .tab span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  #url { flex: 1; min-width: 40px; height: 22px; box-sizing: border-box; border: 1px solid #fff2; border-radius: 6px; background: #0006; color: inherit;
+  #urlBox { flex: 1; min-width: 40px; position: relative; display: flex; }
+  #url { flex: 1; min-width: 0; padding-right: 26px !important; height: 22px; box-sizing: border-box; border: 1px solid #fff2; border-radius: 6px; background: #0006; color: inherit;
     font: inherit; padding: 0 8px; outline: none; }
   #url:focus { border-color: #6ae; }
-  #pop { position: absolute; top: 60px; right: 30px; width: 220px; height: 36px; box-sizing: border-box; padding: 0 12px; border-radius: 8px;
+  #star { position: absolute; right: 0; top: 0; }
+  #star:hover { background: #fff1; }
+  #pop { position: absolute; top: calc(var(--bh) - 2px); right: 30px; width: 220px; height: 36px; box-sizing: border-box; padding: 0 12px; border-radius: 8px;
     background: rgba(44, 44, 46, .98); border: 1px solid #fff2; display: flex; align-items: center; }
   #pop input { width: 100%; }
-  #toast { position: absolute; top: 20px; left: 50%; transform: translateX(-50%); padding: 3px 10px; border-radius: 6px; background: #6ae; color: #000; font-weight: 600; }
+  /* The shield panel: ad blocker, VPN and secure DNS. It grows out of the shield, then its rows drop in one after another.
+     Dark like the toolbar it hangs from, whatever the system's appearance. */
+  #shieldPanel, #starPanel { position: absolute; top: calc(var(--bh) + 2px); width: 260px; max-width: calc(100vw - 12px); max-height: calc(100vh - var(--bh) - 4px); overflow: auto;
+    box-sizing: border-box; padding: 12px 14px 10px; border-radius: 10px; background: rgba(44, 44, 46, .98); border: 1px solid #fff2;
+    box-shadow: 0 8px 24px #0007; display: flex; flex-direction: column; gap: 6px; color-scheme: dark; font-size: 13px; transform-origin: var(--ox) 0; }
+  #shieldPanel:not(.anim) { visibility: hidden; }   /* placed and measured first, then animated */
+  #shieldPanel.anim { animation: grow .18s cubic-bezier(.2, 1.3, .4, 1) backwards; }
+  #shieldPanel.anim > * { animation: drop .3s cubic-bezier(.25, 1.3, .5, 1) backwards; animation-delay: calc(50ms + var(--i) * 25ms); }
+  @keyframes grow { from { transform: scale(.6); opacity: 0; clip-path: circle(0 at var(--ox) 0); } to { clip-path: circle(150% at var(--ox) 0); } }
+  @keyframes drop { from { transform: translateY(-8px); opacity: 0; } }
+  /* The star's panel grows out of the star: it starts as a dot where the star is. */
+  #starPanel { width: 280px; gap: 8px; transform-origin: var(--ox) var(--oy); }
+  #starPanel:not(.anim) { visibility: hidden; }
+  #starPanel.anim { animation: morph .18s ease-out backwards; }
+  @keyframes morph { from { transform: scale(.06); border-radius: 50%; opacity: 0; } 50% { opacity: 1; } }
+  #starPanel .field { display: grid; grid-template-columns: 52px 1fr; align-items: center; gap: 8px; }
+  #starPanel .field > span { color: #fffb; font-size: 12px; }
+  #starPanel input, #starPanel select { height: 26px; box-sizing: border-box; border: 1px solid #fff2; border-radius: 6px; background: #0006; color: inherit;
+    font: inherit; font-size: 12px; padding: 0 6px; min-width: 0; outline: none; }
+  #starPanel input:focus, #starPanel select:focus { border-color: #6ae; }
+  #starPanel .btns { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+  #starPanel .btns button { width: auto; height: 26px; padding: 0 14px; font: inherit; font-size: 12px; border: 1px solid #fff3; }
+  #starPanel .btns .primary { background: #3a8ee6; border-color: #3a8ee6; color: #fff; }
+  #starPanel .btns .primary:hover { background: #4b9bef; }
+  @media (prefers-reduced-motion: reduce) { #shieldPanel.anim, #shieldPanel.anim > *, #starPanel.anim { animation: none; } }
+  /* The bookmarks bar, and the menus its folders open. */
+  #bmRow { -webkit-app-region: no-drag; gap: 2px; position: relative; overflow: hidden; }
+  .bmi { width: auto; max-width: 170px; padding: 0 7px 0 5px; gap: 5px; display: flex; align-items: center; justify-content: flex-start; font: inherit; }
+  .bmi span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .bmi img { width: 14px; height: 14px; flex: none; }
+  .bmi svg { width: 14px; height: 14px; flex: none; }
+  .bmi.open, .bmi.drop { background: #fff3; }
+  .bmi.drop { outline: 2px solid #6ae; outline-offset: -2px; }
+  .bmi.dragging { opacity: .4; }
+  #bmMore { position: absolute; right: 0; top: 0; }
+  #bmEmpty { color: #fff8; padding: 0 6px; }
+  .menu { position: absolute; min-width: 200px; max-width: 320px; max-height: calc(100vh - var(--bh) - 6px); overflow: auto; box-sizing: border-box;
+    padding: 4px; border-radius: 8px; background: rgba(44, 44, 46, .98); border: 1px solid #fff2; box-shadow: 0 8px 24px #0007;
+    display: flex; flex-direction: column; color-scheme: dark; animation: in .1s ease-out; }
+  .menu .bmi { max-width: none; width: 100%; height: 26px; flex: none; }
+  .menu .bmi > svg:last-child:not(:first-child) { margin-left: auto; opacity: .7; }
+  .menu hr { border: 0; border-top: 1px solid #fff2; margin: 4px 2px; width: calc(100% - 4px); }
+  .menu .empty { padding: 5px 8px; color: #fff8; }
+  .menu .all { width: 100%; height: 26px; padding: 0 8px; justify-content: flex-start; font: inherit; flex: none; }
+  #dropLine { position: absolute; background: #6ae; border-radius: 1px; pointer-events: none; z-index: 5; }
+  .cap { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #fff9; margin-top: 8px; }
+  .cap:first-child { margin-top: 0; }
+  .sw { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  .sw span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .sw:has(:disabled) { opacity: .45; }
+  [role=switch] { appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: #fff3;
+    transition: background .15s; }
+  [role=switch]::before { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s; }
+  [role=switch]:checked { background: #3a8ee6; }
+  [role=switch]:checked::before { transform: translateX(12px); }
+  .status { font-size: 11px; color: #fffb; line-height: 1.35; }
+  #shieldPanel select { height: 24px; border: 1px solid #fff2; border-radius: 6px; background: #0006; color: inherit; font: inherit; font-size: 12px; padding: 0 4px; }
+  #shieldPanel select:focus-visible { outline: 2px solid #6ae; outline-offset: -1px; }
+  #allSettings { width: auto; height: auto; align-self: flex-start; margin-top: 4px; padding: 2px 4px; margin-left: -4px; color: #6ae; font: inherit; }
+  #allSettings:hover { background: none; text-decoration: underline; }
 </style></head>
 <body>
 <div id="bar">
@@ -38,15 +103,36 @@
     <button data-cmd="back" title="Back (Alt+Left)">ICON:back</button>
     <button data-cmd="forward" title="Forward (Alt+Right)">ICON:forward</button>
     <button data-cmd="reload" title="Reload (Ctrl+R)">ICON:reload</button>
-    <input id="url" placeholder="Search or enter address" spellcheck="false">
+    <div id="urlBox"><input id="url" placeholder="Search or enter address" spellcheck="false">
+      <button id="star" draggable="true" aria-haspopup="dialog" aria-controls="starPanel" aria-expanded="false" hidden></button></div>
     <button data-cmd="toggleFill" title="Fill window with video (Ctrl+Shift+F)">ICON:fill</button>
-    <button id="shield" data-cmd="toggleShield" title="Ad blocker"></button>
+    <button id="shield" title="Ad blocker" aria-haspopup="dialog" aria-controls="shieldPanel" aria-expanded="false"></button>
     <button id="opacity" title="Opacity">ICON:opacity</button>
     <button id="pin" data-cmd="togglePin"></button>
   </div>
+  <div class="row" id="bmRow" role="toolbar" aria-label="Bookmarks bar" hidden></div>
+</div>
+<div id="dropLine" hidden></div>
+<div id="starPanel" role="dialog" aria-labelledby="starHead" hidden>
+  <div class="cap" id="starHead">Bookmark added</div>
+  <label class="field"><span>Name</span><input id="bmName" spellcheck="false"></label>
+  <label class="field"><span>Folder</span><select id="bmFolder"></select></label>
+  <label class="field" id="newRow" hidden><span>New</span><input id="bmNewFolder" placeholder="Folder name" spellcheck="false"></label>
+  <div class="btns"><button id="bmRemove">Remove</button><button id="bmDone" class="primary">Done</button></div>
 </div>
 <div id="pop" hidden><input id="slider" type="range" min="0.5" max="1" step="0.01" aria-label="Window opacity"></div>
-<div id="toast" hidden></div>
+<div id="shieldPanel" role="dialog" aria-label="Ad blocker, VPN and DNS" hidden>
+  <div class="cap">Ad blocker</div>
+  <label class="sw"><span>Block ads</span><input type="checkbox" role="switch" id="adOn"></label>
+  <label class="sw"><span id="siteName">On this page</span><input type="checkbox" role="switch" id="siteOn"></label>
+  <div class="status" id="adStatus"></div>
+  <div class="cap" id="vpnCap">VPN</div>
+  <select id="vpnMode" aria-labelledby="vpnCap"></select>
+  <div class="status" id="vpnStatus"></div>
+  <div class="cap" id="dnsCap">Secure DNS</div>
+  <select id="dnsMode" aria-labelledby="dnsCap"></select>
+  <button id="allSettings">All settings…</button>
+</div>
 <script>
 const ICONS = {
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -60,6 +146,11 @@ const ICONS = {
   pin: '<path d="M6 2h4l-.5 4 2.5 2.5H4L6.5 6zM8 8.5V14"/>',
   pinOn: '<path class="solid" d="M6 2h4l-.5 4 2.5 2.5H4L6.5 6z"/><path d="M8 8.5V14"/>',
   plus: '<path d="M8 3v10M3 8h10"/>',
+  star: '<path d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/>',
+  starOn: '<path class="solid" d="M8 1.8l1.9 3.9 4.3.6-3.1 3 .7 4.3L8 11.6l-3.8 2 .7-4.3-3.1-3 4.3-.6z"/>',
+  folder: '<path d="M1.5 4.2a1 1 0 0 1 1-1h3.3l1.5 1.5h6.2a1 1 0 0 1 1 1v6.6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>',
+  globe: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c-2.2 2.3-2.2 9.7 0 12M8 2c2.2 2.3 2.2 9.7 0 12"/>',
+  more: '<path d="M4 4l4 4-4 4M9 4l4 4-4 4"/>',
 };
 const icon = n => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICONS[n]}</svg>`;
 for (const b of document.querySelectorAll('button')) b.innerHTML = b.innerHTML.replace(/ICON:(\w+)/, (_, n) => icon(n));
@@ -68,20 +159,35 @@ const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
 
 // Tools
 for (const b of document.querySelectorAll('[data-cmd]')) b.onclick = () => call(b.dataset.cmd);
-let shownURL = '';
+let shownURL = '', shieldState = {};
 sfwb.on('state', s => {
   shownURL = s.url;
+  shieldState = s.shield;
+  if (!panel.hidden) fillPanel();   // the ad blocker or the VPN changed
   if (document.activeElement !== url) url.value = s.url;
   $('shield').innerHTML = icon(s.shield.on ? 'shieldOn' : 'shieldOff');
   $('shield').title = s.shield.tip;
   $('pin').innerHTML = icon(s.onTop ? 'pinOn' : 'pin');
+  star.hidden = !s.canBookmark;
+  star.innerHTML = icon(s.bookmarked ? 'starOn' : 'star');
+  star.title = (s.bookmarked ? 'Edit bookmark' : 'Bookmark this page') + ' (Ctrl+D)';
+  star.setAttribute('aria-label', star.title);
+  if (s.bookmarksBar !== document.body.classList.contains('bm')) {
+    document.body.classList.toggle('bm', s.bookmarksBar);
+    $('bmRow').hidden = !s.bookmarksBar;
+    if (!s.bookmarksBar) closeMenus();
+    fitBar();
+    report();
+  }
   $('pin').title = s.onTop ? 'Stop keeping on top' : 'Keep on top';
   slider.min = s.minOpacity;
   slider.value = s.opacity;
 });
 
 // Tabs: click selects, the x or a middle click closes, right-click shows the tab bar menu.
+let pageTitle = '';
 sfwb.on('tabs', ({ tabs, current }) => {
+  pageTitle = tabs[current] || '';
   const row = $('tabs');
   row.innerHTML = '';
   tabs.forEach((title, i) => {
@@ -104,8 +210,16 @@ sfwb.on('tabs', ({ tabs, current }) => {
 });
 $('bar').oncontextmenu = e => { if (e.target.closest('input')) return; e.preventDefault(); call('tabMenu'); };
 
-// While the address field or the slider is in use the bar stays; the slider makes it taller.
-const report = () => call('barState', { busy: document.activeElement === url || !pop.hidden, height: pop.hidden ? 62 : 100 });
+// While the address field, a popover or a drag is in use the bar stays; the popovers make it taller.
+const report = () => {
+  const open = [pop, panel, starPanel, ...menus.map(m => m.el)].filter(p => !p.hidden);
+  $('shield').setAttribute('aria-expanded', !panel.hidden);
+  star.setAttribute('aria-expanded', !starPanel.hidden);
+  // A panel's full height, even while it is cut short by the view; the main process keeps it within the window.
+  const need = p => p.offsetTop + p.offsetHeight + p.scrollHeight - p.clientHeight + 36;
+  return call('barState', { busy: document.activeElement === url || open.length > 0 || dragId !== null,
+    height: Math.max($('bar').offsetHeight, ...open.map(need)) });
+};
 
 // Address field, with inline completion from bookmarks and history while typing forward.
 const url = $('url');
@@ -130,24 +244,70 @@ sfwb.on('focusAddress', () => { url.focus(); url.select(); });
 const pop = $('pop'), slider = $('slider');
 $('opacity').onclick = () => { pop.hidden = !pop.hidden; report(); };
 slider.oninput = () => call('setOpacity', slider.value);
-document.addEventListener('mousedown', e => { if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#opacity')) { pop.hidden = true; report(); } });
-document.addEventListener('keydown', e => { if (e.key === 'Escape' && !pop.hidden) { pop.hidden = true; report(); } });
-
-// "Bookmarked" and similar notes.
-let toastTimer;
-sfwb.on('toast', text => {
-  const t = $('toast');
-  t.textContent = text;
-  t.hidden = false;
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 1200);
+document.addEventListener('mousedown', e => {
+  if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#opacity')) { pop.hidden = true; report(); }
+  if (!panel.hidden && !panel.contains(e.target) && !e.target.closest('#shield')) closePanel();
+  if (!starPanel.hidden && !starPanel.contains(e.target) && !e.target.closest('#star')) closeStar(true);
+  if (menus.length && !e.target.closest('.menu, .bmi:not(.menu .bmi), #bmMore')) closeMenus();
 });
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  if (!pop.hidden) { pop.hidden = true; report(); }
+  if (!panel.hidden) { closePanel(); $('shield').focus(); }
+  if (!starPanel.hidden) closeStar(false);
+  if (menus.length) { const a = menus.at(-1).anchor; closeMenus(menus.length - 1); a.focus(); }
+});
+
+// The shield panel: the same settings as the Settings window, through the same calls.
+const panel = $('shieldPanel');
+[...panel.children].forEach((r, i) => r.style.setProperty('--i', i));
+const short = name => name.split(/: /)[0];   // "Cloudflare WARP"; the whole name is the tooltip
+const rtf = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' });
+const ago = t => {
+  const s = (t - Date.now()) / 1000;
+  for (const [unit, n] of [['day', 86400], ['hour', 3600], ['minute', 60]]) if (Math.abs(s) >= n) return rtf.format(Math.round(s / n), unit);
+  return rtf.format(Math.round(s), 'second');
+};
+async function fillPanel() {
+  const s = await call('settings'), sh = shieldState;
+  $('adOn').checked = s.adblock;
+  $('siteName').textContent = sh.site ? 'On ' + sh.site : 'On this page';
+  $('siteOn').checked = sh.on;
+  $('siteOn').disabled = !s.adblock || !sh.site;
+  $('adStatus').textContent = !s.adblock ? 'Off on every site'
+    : s.adStatus + (s.adStatus !== 'Updating…' && s.adUpdated ? ', lists updated ' + ago(s.adUpdated) : '');
+  for (const [sel, choices, value] of [[$('vpnMode'), s.vpnChoices, s.vpn], [$('dnsMode'), s.dnsChoices, s.dns]]) {
+    if (!sel.options.length) for (const c of choices) { const o = new Option(short(c.name), c.id); o.title = c.name; sel.add(o); }
+    sel.value = value;
+    sel.title = sel.selectedOptions[0]?.title || '';
+  }
+  $('vpnStatus').textContent = s.vpnStatus;
+}
+$('shield').onclick = async e => {
+  if (!panel.hidden) return closePanel();
+  await fillPanel();
+  panel.classList.remove('anim');
+  panel.hidden = false;
+  const b = $('shield').getBoundingClientRect(), left = Math.max(6, Math.min(innerWidth - panel.offsetWidth - 6, b.right + 8 - panel.offsetWidth));
+  panel.style.left = left + 'px';
+  panel.style.setProperty('--ox', b.left + b.width / 2 - left + 'px');
+  await report();   // the toolbar's view is tall enough before the panel shows
+  panel.classList.add('anim');
+  if (e.detail === 0) panel.querySelector('input:enabled, select').focus();   // opened from the keyboard
+};
+function closePanel() { panel.hidden = true; panel.classList.remove('anim'); report(); }
+sfwb.on('pageClick', () => { pop.hidden = true; closePanel(); closeMenus(); if (!starPanel.hidden) closeStar(true); });
+$('adOn').onchange = e => call('set', 'adblock', e.target.checked);
+$('siteOn').onchange = () => call('toggleShield');
+$('vpnMode').onchange = e => call('set', 'vpn', e.target.value);
+$('dnsMode').onchange = e => call('set', 'dns', e.target.value).then(fillPanel);
+$('allSettings').onclick = () => { closePanel(); call('openSettings'); };
 
 // Moving the window by the bar's background. The system does it through -webkit-app-region where it can;
 // where it doesn't, these events arrive and move the window by hand.
 let drag = null;
 $('bar').addEventListener('pointerdown', e => {
-  if (e.button !== 0 || e.target.closest('button, input, .tab')) return;
+  if (e.button !== 0 || e.target.closest('button, input, .tab, #bmRow')) return;
   drag = { x: e.screenX, y: e.screenY };
   $('bar').setPointerCapture(e.pointerId);
 });
@@ -157,6 +317,260 @@ $('bar').addEventListener('pointermove', e => {
   if (dx || dy) { drag = { x: e.screenX, y: e.screenY }; call('moveBy', dx, dy); }
 });
 $('bar').addEventListener('pointerup', () => { drag = null; });
+// A double click on the empty tab bar maximizes, and again restores, as a title bar does. Over the system's drag area
+// (Windows) the system does this itself and the event never arrives here.
+$('bar').addEventListener('dblclick', e => { if (!e.target.closest('button, input, .tab, #bmRow')) call('toggleMaximize'); });
+
+// MARK: bookmarks bar. Links open in this tab (Ctrl, Shift or middle click: a background tab); folders open a menu,
+// their subfolders open menus beside it.
+let tree = { id: 'bar', children: [] }, info = new Map();   // id -> { node, parent, index }
+const row = $('bmRow'), star = $('star'), starPanel = $('starPanel');
+let menus = [];   // the open menus, outermost first: { el, id, anchor }
+function item(n, inMenu) {
+  const b = document.createElement('button');
+  b.className = 'bmi';
+  b.draggable = true;
+  b.dataset.id = n.id;
+  b.title = n.url ? `${n.title}\n${n.url}` : n.title;
+  if (inMenu) b.setAttribute('role', 'menuitem');
+  if (!n.url) b.setAttribute('aria-haspopup', 'menu');
+  b.innerHTML = (n.url ? (n.icon ? '<img alt="">' : icon('globe')) : icon('folder')) + '<span></span>' + (inMenu && !n.url ? icon('forward') : '');
+  const img = b.querySelector('img');
+  if (img) { img.src = n.icon; img.onerror = () => { img.outerHTML = icon('globe'); }; }
+  b.querySelector('span').textContent = n.title;
+  return b;
+}
+function render() {
+  info = new Map();
+  const walk = f => f.children.forEach((node, index) => { info.set(node.id, { node, parent: f, index }); if (node.children) walk(node); });
+  walk(tree);
+  row.innerHTML = '';
+  for (const n of tree.children) row.appendChild(item(n));
+  if (!tree.children.length) row.insertAdjacentHTML('beforeend', '<span id="bmEmpty">Drag links here, or click the star to bookmark a page.</span>');
+  const more = document.createElement('button');
+  more.id = 'bmMore';
+  more.title = 'More bookmarks';
+  more.setAttribute('aria-haspopup', 'menu');
+  more.innerHTML = icon('more');
+  row.appendChild(more);
+  fitBar();
+  // Menus that were open stay open, with their new contents.
+  const open = menus.map(m => m.id);
+  closeMenus(0, false);
+  open.forEach((id, level) => {
+    const anchor = level ? menus[level - 1]?.el.querySelector(`[data-id="${CSS.escape(id)}"]`) : id === 'more' ? more : row.querySelector(`[data-id="${CSS.escape(id)}"]`);
+    if (anchor && (id === 'more' || info.get(id))) openMenu(level, anchor, id);
+  });
+  report();
+}
+/** Bar items that don't fit go behind the » button at the end. */
+function fitBar() {
+  const items = [...row.querySelectorAll('.bmi')], more = $('bmMore');
+  if (!more) return;
+  for (const b of items) b.hidden = false;
+  more.hidden = !items.length || items.at(-1).offsetLeft + items.at(-1).offsetWidth <= row.clientWidth;
+  if (!more.hidden) for (const b of items) b.hidden = b.offsetLeft + b.offsetWidth > row.clientWidth - 28;
+}
+addEventListener('resize', fitBar);
+sfwb.on('shown', fitBar);
+sfwb.on('bookmarks', t => { tree = t; render(); });
+call('bookmarks').then(t => { tree = t; render(); });
+
+/** Opens the menu of a folder (or 'more': the bar items that don't fit) at this depth, closing deeper ones. */
+function openMenu(level, anchor, id) {
+  closeMenus(level, false);
+  const nodes = id === 'more' ? [...row.querySelectorAll('.bmi[hidden]')].map(b => info.get(b.dataset.id).node) : info.get(id).node.children;
+  const el = document.createElement('div');
+  el.className = 'menu';
+  el.setAttribute('role', 'menu');
+  el.dataset.folder = id === 'more' ? 'bar' : id;
+  for (const n of nodes) el.appendChild(item(n, true));
+  if (!nodes.length) el.insertAdjacentHTML('beforeend', '<div class="empty">Empty</div>');
+  if (id !== 'more' && nodes.some(n => n.url)) {
+    el.appendChild(document.createElement('hr'));
+    const all = Object.assign(document.createElement('button'), { className: 'all', textContent: 'Open All in Tabs' });
+    all.setAttribute('role', 'menuitem');
+    all.onclick = () => { call('openAll', id); closeMenus(); };
+    el.appendChild(all);
+  }
+  document.body.appendChild(el);
+  const r = anchor.getBoundingClientRect(), barBottom = $('bar').offsetHeight + 2;
+  let left = level ? r.right - 2 : r.left;
+  if (left + el.offsetWidth > innerWidth - 4) left = level ? r.left - el.offsetWidth + 2 : innerWidth - el.offsetWidth - 4;
+  el.style.left = Math.max(4, left) + 'px';
+  el.style.top = (level ? Math.max(barBottom, r.top - 5) : barBottom) + 'px';
+  anchor.classList.add('open');
+  anchor.setAttribute('aria-expanded', 'true');
+  menus.push({ el, id, anchor });
+  report();
+}
+function closeMenus(from = 0, tell = true) {
+  for (const m of menus.splice(from)) { m.el.remove(); m.anchor.classList.remove('open'); m.anchor.setAttribute('aria-expanded', 'false'); }
+  if (tell) report();
+}
+const levelOf = b => { const m = b.closest('.menu'); return m ? menus.findIndex(x => x.el === m) + 1 : 0; };
+document.addEventListener('click', e => {
+  const b = e.target.closest('.bmi, #bmMore');
+  if (!b) return;
+  const level = levelOf(b), id = b.id === 'bmMore' ? 'more' : b.dataset.id, n = info.get(id)?.node;
+  if (n?.url) { call('openURL', n.url, e.ctrlKey || e.metaKey || e.shiftKey); closeMenus(); return; }
+  if (menus[level]?.id === id) closeMenus(level);
+  else { openMenu(level, b, id); if (e.detail === 0) menus[level].el.querySelector('button')?.focus(); }   // from the keyboard
+});
+document.addEventListener('auxclick', e => {
+  const n = e.button === 1 && info.get(e.target.closest('.bmi')?.dataset.id)?.node;
+  if (n?.url) call('openURL', n.url, true);
+});
+// Pointing at a folder in a menu opens it; pointing at another bar folder while a menu is open switches to it.
+document.addEventListener('mouseover', e => {
+  const b = e.target.closest('.bmi');
+  if (!b || dragId !== null) return;
+  const level = levelOf(b), n = info.get(b.dataset.id)?.node;
+  if (level === 0 && (!menus.length || n?.url || menus[0].id === b.dataset.id)) return;
+  if (n?.url) closeMenus(level);
+  else if (menus[level]?.id !== b.dataset.id) openMenu(level, b, b.dataset.id);
+});
+
+// MARK: drag and drop. Bookmarks move along the bar, into folders (pointing at one opens it), in and out of menus.
+// Links, the address and the star (the page itself) dropped here are bookmarked.
+let dragId = null, hoverFolder = null, hoverTimer = null;
+const line = $('dropLine');
+document.addEventListener('dragstart', e => {
+  const b = e.target.closest?.('.bmi'), dt = e.dataTransfer;
+  if (b) {
+    dragId = b.dataset.id;
+    const n = info.get(dragId).node;
+    if (n.url) { dt.setData('text/uri-list', n.url); dt.setData('text/plain', n.url); }
+    dt.effectAllowed = 'copyMove';
+    b.classList.add('dragging');
+    report();
+  } else if (e.target.closest?.('#star')) {
+    dt.setData('text/uri-list', shownURL);
+    dt.setData('text/plain', shownURL);
+    dt.setData('text/x-sfwb-title', pageTitle);
+  }
+});
+/** Where a drop here would go: { parent, index } (index undefined: the end), with `into` for a folder dropped on. */
+function dropTarget(e) {
+  const types = [...e.dataTransfer.types];
+  if (dragId === null && !types.includes('text/uri-list') && !types.includes('text/plain')) return null;
+  const box = e.target.closest?.('#bmRow, .menu');
+  if (!box) return null;
+  const b = e.target.closest('.bmi');
+  if (!b) return { parent: box.dataset.folder || 'bar' };
+  const f = info.get(b.dataset.id), r = b.getBoundingClientRect(), across = !b.closest('.menu');
+  const pos = across ? (e.clientX - r.left) / r.width : (e.clientY - r.top) / r.height;
+  if (!f.node.url && pos > .25 && pos < .75) return b.dataset.id === dragId ? null : { parent: f.node.id, into: b };
+  const after = pos >= .5;
+  return { parent: f.parent.id, index: f.index + after, el: b, after, across };
+}
+function showDrop(t) {
+  for (const x of document.querySelectorAll('.bmi.drop')) x.classList.remove('drop');
+  line.hidden = !t?.el;
+  if (t?.el) {
+    const r = t.el.getBoundingClientRect();
+    Object.assign(line.style, t.across
+      ? { left: (t.after ? r.right : r.left) - 1 + 'px', top: r.top + 'px', width: '2px', height: r.height + 'px' }
+      : { left: r.left + 'px', top: (t.after ? r.bottom : r.top) - 1 + 'px', width: r.width + 'px', height: '2px' });
+  }
+  t?.into?.classList.add('drop');
+  // Holding over a folder opens it, so the drop can go deeper.
+  const f = t?.into || null;
+  if (f === hoverFolder) return;
+  clearTimeout(hoverTimer);
+  hoverFolder = f;
+  if (f) hoverTimer = setTimeout(() => { const level = levelOf(f); if (menus[level]?.id !== f.dataset.id) openMenu(level, f, f.dataset.id); }, 500);
+}
+document.addEventListener('dragover', e => {
+  const t = dropTarget(e);
+  showDrop(t);
+  if (t) { e.preventDefault(); e.dataTransfer.dropEffect = dragId !== null ? 'move' : 'copy'; }
+});
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) showDrop(null); });
+document.addEventListener('drop', async e => {
+  const t = dropTarget(e), dt = e.dataTransfer;
+  showDrop(null);
+  if (!t) return;
+  e.preventDefault();
+  if (dragId !== null) await call('bmMove', dragId, t.parent, t.index);
+  else {
+    const u = (dt.getData('text/uri-list').split(/\r?\n/).find(l => l && !l.startsWith('#')) || dt.getData('text/plain')).trim();
+    if (!/^https?:\/\/\S+$/i.test(u)) return;
+    let title = dt.getData('text/x-sfwb-title');
+    // A link dragged from a page brings its HTML; its text is the title. An inert document: nothing in it runs or loads.
+    if (!title && dt.getData('text/html')) title = new DOMParser().parseFromString(dt.getData('text/html'), 'text/html').body.textContent.trim().slice(0, 200);
+    await call('bmAdd', t.parent, t.index, { title: title || new URL(u).hostname, url: u });
+  }
+  dragEnd();
+  closeMenus();
+});
+function dragEnd() {
+  dragId = null;
+  showDrop(null);
+  for (const x of document.querySelectorAll('.bmi.dragging')) x.classList.remove('dragging');
+  report();
+}
+document.addEventListener('dragend', dragEnd);
+
+// MARK: the star: bookmarks the page at once (on the bar), then its panel names it and picks its folder.
+let starId = null, starParent = null;
+function fillFolders(selected) {
+  const sel = $('bmFolder');
+  sel.innerHTML = '';
+  const walk = (f, depth) => {
+    sel.add(new Option('\u00a0\u00a0\u00a0'.repeat(depth) + (f.id === 'bar' ? 'Bookmarks bar' : f.title), f.id));
+    for (const c of f.children) if (c.children) walk(c, depth + 1);
+  };
+  walk(tree, 0);
+  sel.add(new Option('New folder…', 'new'));
+  sel.value = selected;
+}
+async function openStar() {
+  if (!starPanel.hidden) return closeStar(true);
+  const b = await call('bookmarkPage');
+  if (!b) return;
+  starId = b.id;
+  starParent = b.parent;
+  $('starHead').textContent = b.added ? 'Bookmark added' : 'Edit bookmark';
+  $('bmName').value = b.title;
+  fillFolders(b.parent);
+  $('newRow').hidden = true;
+  $('bmNewFolder').value = '';
+  pop.hidden = true;
+  closePanel();
+  closeMenus();
+  starPanel.classList.remove('anim');
+  starPanel.hidden = false;
+  const s = star.getBoundingClientRect(), left = Math.max(6, Math.min(innerWidth - starPanel.offsetWidth - 6, s.right + 8 - starPanel.offsetWidth));
+  starPanel.style.left = left + 'px';
+  starPanel.style.setProperty('--ox', s.left + s.width / 2 - left + 'px');
+  starPanel.style.setProperty('--oy', s.top + s.height / 2 - starPanel.offsetTop + 'px');
+  await report();   // tall enough before it shows
+  starPanel.classList.add('anim');
+  $('bmName').focus();
+  $('bmName').select();
+}
+/** Closes the panel, keeping the bookmark; with save, keeping the name and folder too. */
+async function closeStar(save) {
+  if (starPanel.hidden) return;
+  const id = starId, name = $('bmName').value.trim(), newName = $('bmNewFolder').value.trim();
+  let folder = $('bmFolder').value;
+  const hadFocus = starPanel.contains(document.activeElement);
+  starPanel.hidden = true;
+  starPanel.classList.remove('anim');
+  report();
+  if (hadFocus) call('focusPage');
+  if (!save) return;
+  if (name) await call('bmUpdate', id, { title: name });
+  if (folder === 'new') folder = newName ? await call('bmAdd', 'bar', undefined, { title: newName }) : null;
+  if (folder && folder !== starParent) await call('bmMove', id, folder);
+}
+star.onclick = openStar;
+sfwb.on('star', openStar);
+$('bmDone').onclick = () => closeStar(true);
+$('bmRemove').onclick = async () => { const id = starId; await closeStar(false); await call('bmRemove', id); };
+$('bmFolder').onchange = e => { $('newRow').hidden = e.target.value !== 'new'; if (e.target.value === 'new') $('bmNewFolder').focus(); report(); };
+starPanel.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') closeStar(true); });
 
 call('state');
 </script>

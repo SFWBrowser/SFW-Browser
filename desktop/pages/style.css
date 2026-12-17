@@ -18,3 +18,36 @@ section:first-of-type { border-top: 0; }
 label { display: block; margin: 6px 0; }
 .indent { margin-left: 24px; }
 [hidden] { display: none !important; }
+
+/* Settings and the bookmark manager (body class "brand"): headings in Bagel Fat One (each page loads it), the chameleon,
+   frosted panels over a soft green and orange glow, and the chameleon's green for checks, selection and focus. */
+.brand {
+  --accent: #0f7a63; --ink: #0b5e4e; --note: color-mix(in srgb, CanvasText 70%, transparent);
+  --glass: color-mix(in srgb, Canvas 58%, transparent); --edge: #ffffffb0; --line: #8884;
+  accent-color: var(--accent);
+  background: radial-gradient(circle at 0 0, #2fa5844d, transparent 60%) fixed,
+    radial-gradient(circle at 100% 100%, #d55a3030, transparent 55%) fixed, Canvas;
+}
+@media (prefers-color-scheme: dark) {
+  .brand { --accent: #2fa584; --ink: #6fd6b9; --edge: #ffffff1f;
+    background: radial-gradient(circle at 0 0, #2fa58457, transparent 60%) fixed,
+      radial-gradient(circle at 100% 100%, #d55a3042, transparent 55%) fixed, Canvas; }
+}
+.brand h1, .brand h2 { font-family: "Bagel Fat One", ui-rounded, system-ui, sans-serif; font-weight: 400; letter-spacing: .01em; }
+.brand h1 { font-size: 30px; margin: 0; }
+.brand h2 { font-size: 17px; color: var(--ink); opacity: 1; margin: 0 0 10px; }
+.brand-head { display: flex; align-items: flex-end; gap: 14px; margin: 0 0 12px; }
+.brand-head .mascot { height: 56px; width: auto; margin-left: auto; }
+/* The chameleon always faces into the page: on the right it is mirrored. */
+.brand-head > .mascot:last-child { transform: scaleX(-1); }
+.brand section, .brand .glass { background: var(--glass); backdrop-filter: blur(20px) saturate(1.6);
+  border: 1px solid var(--edge); border-radius: 14px; box-shadow: 0 10px 28px -16px #0006; }
+.brand section { padding: 14px 18px; margin: 0 0 12px; }
+.brand .note, .brand .h, .brand .empty { opacity: 1; color: var(--note); }
+.brand button, .brand select { color: inherit; border: 1px solid var(--line); border-radius: 8px; padding: 4px 11px;
+  background: color-mix(in srgb, Canvas 75%, transparent); }
+.brand button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 14%, Canvas); }
+.brand select { padding: 4px 6px; }
+.brand button:disabled, .brand select:disabled { opacity: .5; }
+.brand :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.brand input[type=search], .brand input[type=text] { border-radius: 9px; }

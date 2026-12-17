@@ -1,5 +1,5 @@
 <p align="center">
-  <a href="https://sfwbrowser.vercel.app"><img src="icon/icon.png" alt="SafeForWork Browser" width="128" height="128"></a>
+  <a href="https://sfwbrowser.vercel.app"><img src="docs/sfwb-loop.gif" alt="SFWB logo: a chameleon walks in front of the SFWB wordmark, turns to look at you and changes from skin to frosted glass" width="660"></a>
 </p>
 
 <h1 align="center">SafeForWork Browser</h1>
@@ -49,11 +49,15 @@ load.
 - **Nothing but the page.** Tabs and the toolbar appear when the pointer touches the top edge and leave with it.
 - **See-through.** The opacity slider fades the whole window. It never goes below a floor you set in Settings
   (50% by default, down to 10%), so the window can't be faded out of sight.
+- **Subtitles stay readable.** With "Keep subtitles opaque" on, the subtitles a site draws over its video stay fully
+  opaque while the rest of the window fades (YouTube, Video.js, JW Player, Plyr, ArtPlayer, WebVTT tracks and most
+  other players). Subtitles burned into the picture fade with it.
 - **Keep on top.** The pin keeps the window above every other window.
 - **Panic key.** A global shortcut (⌥⇧Z on macOS, Alt+Shift+Z on Windows and Linux by default) that works while
   another app is in front. Pick what it does: pause and mute, then minimize; pause, mute and cover the window with
   another page (Google, a site of your choice or a local HTML file); or quit at once. Press it again
-  to undo the first two.
+  to undo the first two. On macOS, hiding to the Dock first shrinks the window to a single point, so the Dock's
+  animation shows nothing of the page.
 - **Fill window with video.** A site's fullscreen button fills the browser window instead of the screen. The
   site's own controls and subtitles come along; the rest of the page is hidden.
 - **Built-in VPN, free and without an account.** On by default: the browser's traffic, and only the browser's,
@@ -63,13 +67,18 @@ load.
 - **Secure DNS.** Sites are looked up over DNS over HTTPS (AdGuard DNS by default, which also drops ad servers;
   Mullvad, Cloudflare, Google and Quad9 are in Settings), so the network's DNS and DNS-based blocks don't apply.
 - **Ad blocker.** EasyList, EasyPrivacy and AdGuard Turkish, refreshed every few days. YouTube's own video ads
-  are muted and skipped. Click the shield to allow ads on a site you want to support, or turn it off in Settings.
+  are muted and skipped.
+- **Shield panel.** The shield in the toolbar opens one panel for the ad blocker (everywhere, or just this site,
+  for the sites you want to support), the VPN and secure DNS.
 - **Bring your data.** On first launch it imports bookmarks, history, cookies (you stay signed in) and passwords
   from Chrome, Edge, Brave, Opera, Vivaldi, Arc, Chromium, Firefox, Zen, LibreWolf, Waterfox, Floorp and Safari,
   with a checkbox for each. Nothing leaves your computer.
 - **Passwords** are kept in the system's key store (Keychain, DPAPI, the Linux keyring). Pick a saved login when
   you click a username or password field; export them again as CSV.
-- **Tabs, bookmarks, history, downloads and find on page**, with Chrome's shortcuts.
+- **Bookmarks.** A bookmarks bar with folders: drag bookmarks to reorder them or drop them on a folder, and drag
+  links from a page onto the bar. The star in the address field picks the folder; the Bookmark Manager has the
+  folder tree, search and renaming.
+- **Tabs, history, downloads and find on page**, with Chrome's shortcuts.
 
 ## Screens
 
@@ -121,7 +130,8 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | Ctrl+L, F6 | Address bar |
 | Ctrl+R, F5 / Ctrl+Shift+R | Reload / reload ignoring cache |
 | Ctrl+F, Ctrl+G, F3, Shift+F3 | Find on page, next, previous |
-| Ctrl+D / Ctrl+Shift+O | Bookmark this page / bookmarks |
+| Ctrl+D / Ctrl+Shift+O | Bookmark this page / Bookmark Manager (also ⌥⌘B on macOS) |
+| Ctrl+Shift+B | Show or hide the bookmarks bar |
 | Ctrl+H / Ctrl+J | History / downloads |
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 … Ctrl+9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
@@ -132,7 +142,7 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | ⌥⌘↑ / ⌥⌘↓, ⌥⌘T (macOS) | More opaque / more transparent, keep on top |
 
 Ctrl-click (⌘-click) a link to open it in a background tab; middle-click a tab to close it. Right-click the tab
-bar for New Tab, Reopen Closed Tab, History, Downloads and Find on Page.
+bar for New Tab, Reopen Closed Tab, History, Bookmark Manager, the bookmarks bar, Downloads and Find on Page.
 
 ## Build
 
@@ -166,9 +176,11 @@ inside the app with their licences.
 ```sh
 tests/run-import-test.sh       # importer, against fake browser profiles
 tests/run-filters-test.sh      # filter-list converter
+tests/run-bookmarks-test.sh    # bookmark tree: migration, order, moves, import
+tests/run-subtitles-test.sh    # opaque subtitles: coordinates, parsing, drawing
 tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
 tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
-cd desktop && npm test && npm run test:app && node test/vpn.e2e.js
+cd desktop && npm test && npm run test:app && npm run test:subs && node test/vpn.e2e.js
 ```
 
 ## Known limitations
@@ -187,5 +199,5 @@ Something wrong? [Open an issue](https://github.com/SFWBrowser/SFW-Browser/issue
 
 ## License
 
-[MIT](LICENSE). Cloudflare WARP, Tor, EasyList, EasyPrivacy and AdGuard are separate projects by their owners and
+[MIT](LICENSE). The Bagel Fat One font in `brand/` is under the SIL Open Font License 1.1 (`brand/bagel-fat-one-OFL.txt`). Cloudflare WARP, Tor, EasyList, EasyPrivacy and AdGuard are separate projects by their owners and
 are not affiliated with SafeForWork Browser.

@@ -1,56 +1,7 @@
-// The browser's own bookmarks and passwords, address-bar completion, login autofill, and the import window.
+// The browser's passwords, address-bar completion, login autofill, and the import window.
 import Cocoa
 import WebKit
 import Security
-
-let bookmarksTitle = "Bookmarks"
-let bookmarksURL = URL(string: "sfwb://bookmarks")!
-
-// MARK: bookmarks
-
-final class Bookmarks {
-    static let shared = Bookmarks()
-    struct Entry: Codable { var title: String; var url: String; var folder: String; var date: Date }
-    private(set) var entries: [Entry] = []
-    private let file = supportDir.appendingPathComponent("bookmarks.json")
-    init() {
-        if let d = try? Data(contentsOf: file), let e = try? JSONDecoder().decode([Entry].self, from: d) { entries = e }
-    }
-    func contains(_ url: URL) -> Bool { entries.contains { $0.url == url.absoluteString } }
-    /// Bookmarks the page, or removes the bookmark when it's already there. Returns whether it's bookmarked now.
-    @discardableResult
-    func toggle(url: URL, title: String) -> Bool {
-        if let i = entries.firstIndex(where: { $0.url == url.absoluteString }) { entries.remove(at: i); save(); return false }
-        entries.append(Entry(title: title.isEmpty ? url.absoluteString : title, url: url.absoluteString, folder: "", date: Date()))
-        save()
-        return true
-    }
-    func add(_ imported: [ImportedBookmark], from browser: String) -> Int {
-        var have = Set(entries.map(\.url)), n = 0
-        for b in imported where !have.contains(b.url) {
-            entries.append(Entry(title: b.title, url: b.url, folder: b.folder.isEmpty ? browser : "\(browser)/\(b.folder)", date: Date()))
-            have.insert(b.url)
-            n += 1
-        }
-        save()
-        return n
-    }
-    private func save() {
-        let snapshot = entries, f = file
-        DispatchQueue.global(qos: .utility).async { try? JSONEncoder().encode(snapshot).write(to: f, options: .atomic) }
-    }
-    func html() -> String {
-        var rows = ""
-        let groups = Dictionary(grouping: entries, by: \.folder)
-        for folder in groups.keys.sorted(by: { $0.isEmpty != $1.isEmpty ? $0.isEmpty : $0.localizedStandardCompare($1) == .orderedAscending }) {
-            rows += "<h2>\(esc(folder.isEmpty ? "Bookmarks" : folder))</h2>"
-            for e in groups[folder]! {
-                rows += "<a href=\"\(esc(e.url))\"><span class=n>\(esc(e.title))</span><span class=h>\(esc(URL(string: e.url)?.host ?? ""))</span></a>"
-            }
-        }
-        return listPage(title: bookmarksTitle, search: "Search bookmarks", rows: rows, empty: "No bookmarks yet. Press ⌘D on a page to add one.")
-    }
-}
 
 // MARK: address bar completion
 
@@ -64,7 +15,7 @@ enum Completion {
     }
     /// Candidate URLs: bookmarks first, then history, newest first.
     static func candidates() -> [String] {
-        Bookmarks.shared.entries.map(\.url) + History.shared.entries.reversed().map(\.url)
+        Bookmarks.shared.links.compactMap(\.url) + History.shared.entries.reversed().map(\.url)
     }
     /// The rest of what's being typed: a site name first, a full address when the typing has a "/".
     static func complete(_ typed: String) -> String? {

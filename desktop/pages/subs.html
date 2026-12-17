@@ -1,0 +1,41 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Subtitles</title>
+<!-- The opaque copy of a page's subtitles (see subs.js and layoutSubs in main.js): a click-through child window
+     the window's opacity doesn't fade. Each line is drawn at its place, in the page's own style, as plain text. -->
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; }
+  div { position: absolute; }
+  .t { display: flex; align-items: center; justify-content: center; white-space: pre; line-height: normal; }
+</style></head>
+<body>
+<script>
+const rgba = c => `rgba(${c.slice(0, 3).map(n => Math.round(Math.min(255, Math.max(0, n)))).join(', ')}, ${Math.min(1, Math.max(0, c[3]))})`;
+function render({ lines, k, dx, dy }) {
+  const px = r => ({ left: r[0] * k + dx, top: r[1] * k + dy, width: r[2] * k, height: r[3] * k });
+  document.body.replaceChildren(...lines.map(l => {
+    // A box the size of what the line may show (its frame, when it comes from one), with the line inside it.
+    const clip = l.clip ? px(l.clip) : { left: 0, top: 0, width: innerWidth, height: innerHeight };
+    const box = document.createElement('div');
+    Object.assign(box.style, { left: clip.left + 'px', top: clip.top + 'px', width: clip.width + 'px', height: clip.height + 'px', overflow: 'hidden' });
+    const put = (el, r) => {
+      const q = px(r);
+      Object.assign(el.style, { left: q.left - clip.left + 'px', top: q.top - clip.top + 'px', width: q.width + 'px', height: q.height + 'px' });
+      box.append(el);
+    };
+    if (l.bg && l.bgRect) {
+      const b = document.createElement('div');
+      Object.assign(b.style, { background: rgba(l.bg), borderRadius: l.radius * k + 'px' });
+      put(b, l.bgRect);
+    }
+    const t = document.createElement('div');
+    t.className = 't';
+    t.textContent = l.text;
+    Object.assign(t.style, { fontFamily: l.font.family || 'sans-serif', fontSize: l.font.size * k + 'px', fontWeight: String(l.font.weight),
+      fontStyle: l.font.italic ? 'italic' : 'normal', color: rgba(l.color),
+      textShadow: l.shadows.map(s => `${rgba(s.slice(3))} ${s[0] * k}px ${s[1] * k}px ${s[2] * k}px`).join(', ') || 'none' });
+    put(t, [l.x, l.y, l.w, l.h]);
+    return box;
+  }));
+}
+</script>
+</body></html>

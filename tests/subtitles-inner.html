@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Inner player</title>
+<style>
+  body { margin: 0; background: #eee; }
+  #movie_player { position: relative; width: 480px; height: 270px; margin: 8px; background: #000; }
+  video { width: 100%; height: 100%; display: block; }
+  .caption-window { position: absolute; left: 50%; bottom: 20px; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+  .ytp-caption-segment { background: rgba(8, 8, 8, .75); color: #ff0; font-size: 20px; font-family: "YouTube Noto", Roboto, Arial, sans-serif; padding: 0 4px; }
+  .ytp-subtitles-button { position: absolute; right: 6px; bottom: 6px; }
+</style></head><body>
+<div id="movie_player"><video id="v" muted playsinline></video>
+  <div class="ytp-caption-window-container"><div class="caption-window"><span class="captions-text">
+    <span class="ytp-caption-segment">From a player in a frame</span></span></div></div>
+  <button class="ytp-subtitles-button">subtitles</button>
+</div>
+<script>
+  const v = document.getElementById('v'), clip = new URLSearchParams(location.search).get('clip');
+  if (clip) { v.src = clip; v.loop = true; } else {
+    const c = document.createElement('canvas'); c.width = 320; c.height = 180;
+    const g = c.getContext('2d'); let t = 0;
+    setInterval(() => { g.fillStyle = `hsl(${(240 + t++) % 360} 55% 40%)`; g.fillRect(0, 0, 320, 180); }, 50);
+    v.srcObject = c.captureStream(20);
+  }
+  v.play();
+</script>
+</body></html>

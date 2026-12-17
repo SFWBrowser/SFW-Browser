@@ -5,7 +5,7 @@
   const FILL = '__sfwb_fill', ON = '__sfwb_on';
   let filled = null;
   const css = `
-    html.${ON}, html.${ON} body { overflow: hidden !important; }
+    html.${ON}, html.${ON} body, html.__sfwb_page, html.__sfwb_page body { overflow: hidden !important; }
     html.${ON} body * { visibility: hidden !important; }
     html.${ON} .${FILL}, html.${ON} .${FILL} * { visibility: visible !important; }
     .${FILL} { position: fixed !important; inset: 0 !important; width: 100vw !important; height: 100vh !important;
@@ -17,7 +17,12 @@
     .__sfwb_flex { display: flex !important; flex-direction: column !important; }
     .__sfwb_grow { flex: 1 1 0 !important; min-height: 0 !important; width: 100% !important; height: auto !important;
       max-width: none !important; max-height: none !important; }
-    video.__sfwb_grow { object-fit: contain !important; }
+    video.__sfwb_grow, video.__sfwb_cover { object-fit: contain !important; object-position: center !important; }
+    /* A player that places its video with position:absolute: height:auto would give the video's own aspect
+       (top-aligned, cut off in a wide window), so it covers its box instead and object-fit centres the picture. */
+    .__sfwb_cover { position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
+      max-width: none !important; max-height: none !important; margin: 0 !important; transform: none !important; }
+    .__sfwb_rel { position: relative !important; }
     html.${ON} .__sfwb_anc { transform: none !important; filter: none !important; contain: none !important;
       perspective: none !important; will-change: auto !important; }`;
   const addStyle = () => {
@@ -35,9 +40,22 @@
     unfill(true);
     addStyle();
     filled = el;
+    // The whole page asked for fullscreen (YouTube does): the window already is its "screen", so only report it;
+    // the site lays itself out from fullscreenElement and the fullscreenchange event.
+    if (el === document.documentElement || el === document.body) {
+      document.documentElement.classList.add('__sfwb_page');
+      if (window.parent !== window) window.parent.postMessage({ __sfwb: 'fill', on: true }, '*');
+      fire(el);
+      return;
+    }
     el.classList.add(FILL);
     const v = el.tagName === 'VIDEO' || el.tagName === 'IFRAME' ? null : biggestVideo(el);
-    if (v) for (let n = v; n && n !== el; n = n.parentElement) { n.classList.add('__sfwb_grow'); n.parentElement.classList.add('__sfwb_flex'); }
+    if (v) for (let n = v; n && n !== el; n = n.parentElement) {
+      const abs = /^(absolute|fixed)$/.test(getComputedStyle(n).position);
+      n.classList.add(abs ? '__sfwb_cover' : '__sfwb_grow');
+      n.parentElement.classList.add('__sfwb_flex');
+      if (abs && n.parentElement !== el) n.parentElement.classList.add('__sfwb_rel');
+    }
     // Ancestors with transform/filter/contain would trap position:fixed inside them.
     for (let a = el.parentElement; a; a = a.parentElement) a.classList.add('__sfwb_anc');
     document.documentElement.classList.add(ON);
@@ -48,8 +66,9 @@
     if (!filled) return;
     const el = filled; filled = null;
     el.classList.remove(FILL);
+    document.documentElement.classList.remove('__sfwb_page');
     if (el.tagName === 'IFRAME') el.contentWindow?.postMessage({ __sfwb: 'exit' }, '*');
-    for (const c of ['__sfwb_anc', '__sfwb_flex', '__sfwb_grow']) document.querySelectorAll('.' + c).forEach(a => a.classList.remove(c));
+    for (const c of ['__sfwb_anc', '__sfwb_flex', '__sfwb_grow', '__sfwb_cover', '__sfwb_rel']) document.querySelectorAll('.' + c).forEach(a => a.classList.remove(c));
     document.documentElement.classList.remove(ON);
     if (window.parent !== window) window.parent.postMessage({ __sfwb: 'fill', on: false }, '*');
     if (!silent) fire(el);
@@ -81,6 +100,16 @@
     }
     return el;
   }
+  const FS_BUTTONS = '.ytp-fullscreen-button, .art-control-fullscreen, .vjs-fullscreen-control, .plyr__control[data-plyr="fullscreen"], '
+    + '.jw-icon-fullscreen, [data-uia="control-fullscreen-enter"], button[aria-label*="full screen" i], button[aria-label*="fullscreen" i], '
+    + 'button[title*="full screen" i], button[title*="fullscreen" i]';
+  function fullscreenButton(v) {
+    for (let n = v.parentElement, i = 0; n && n !== document.body && i < 8; n = n.parentElement, i++) {
+      const b = [...n.querySelectorAll(FS_BUTTONS)].find(b => b.getClientRects().length && !/exit|çık/i.test(b.getAttribute('aria-label') || b.title || ''));
+      if (b) return b;
+    }
+    return null;
+  }
   function biggestVideo(root = document) {
     let best = null, size = 0;
     for (const v of root.querySelectorAll('video')) {
@@ -94,7 +123,14 @@
   window.__sfwbToggle = () => {
     if (filled) { unfill(); return; }
     const v = biggestVideo();
-    if (v) { fill(playerBox(v)); return; }
+    if (v) {
+      // The player's own fullscreen button first: the site then asks for fullscreen on the element it lays out for it
+      // (YouTube the whole page, others their player box) and switches its own controls. Our own fill is the fallback.
+      const btn = fullscreenButton(v);
+      if (btn) { btn.click(); if (filled) return; }
+      fill(playerBox(v));
+      return;
+    }
     for (const f of document.querySelectorAll('iframe')) f.contentWindow?.postMessage({ __sfwb: 'toggle' }, '*');
   };
 

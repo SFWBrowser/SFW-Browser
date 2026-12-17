@@ -2,5 +2,8 @@ node_modules/
 dist/
 # Copied from the macOS version's folder by "npm run copy-scripts".
 inject/
+pages/bagel-fat-one.woff2
+pages/bagel-fat-one-OFL.txt
+pages/chameleon.png
 helpers/
 build/

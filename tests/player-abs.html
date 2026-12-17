@@ -1,0 +1,8 @@
+<!doctype html>
+<!-- A player like ArtPlayer: the video is placed with position:absolute inside the player box. -->
+<body style="margin:0">
+<div id="ap" style="position:relative;width:320px;height:180px;margin:40px">
+  <div class="inner" style="position:absolute;inset:0"><video id="v" style="position:absolute;inset:0;width:100%;height:100%"></video></div>
+  <button id="fs" style="position:absolute;right:4px;bottom:4px" onclick="document.fullscreenElement ? document.exitFullscreen() : ap.requestFullscreen()">fs</button>
+</div>
+</body>

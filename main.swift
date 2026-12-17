@@ -36,6 +36,14 @@ final class DragView: NSVisualEffectView {
     override var mouseDownCanMoveWindow: Bool { true }
 }
 
+/// The address field, with room at its right end for the bookmark star.
+final class AddressField: NSTextField {
+    final class Cell: NSTextFieldCell {
+        override func drawingRect(forBounds r: NSRect) -> NSRect { var d = super.drawingRect(forBounds: r); d.size.width -= 18; return d }
+    }
+    override class var cellClass: AnyClass? { get { Cell.self } set {} }
+}
+
 final class BrowserWindow: NSWindow {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
@@ -86,7 +94,7 @@ final class History {
     }
 }
 
-/// A searchable list page, for history and bookmarks.
+/// A searchable list page, for history.
 func listPage(title: String, search: String, rows: String, empty: String) -> String {
     """
     <!doctype html><html><head><meta charset=utf-8><title>\(title)</title><style>
@@ -558,6 +566,7 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
 final class SettingsController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsController()
     let minPopup = NSPopUpButton()
+    let subsBox = NSButton(checkboxWithTitle: "Keep subtitles* opaque", target: nil, action: nil)
     let panic = PanicSettingsView()
     let adBox = NSButton(checkboxWithTitle: "Block ads, trackers and ad pop-ups", target: nil, action: nil)
     let adStatus = NSTextField(labelWithString: "")
@@ -577,12 +586,17 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         let hint = NSTextField(wrappingLabelWithString: "The opacity slider won't go below this, so the window can't be faded out of sight by accident.")
         hint.font = .systemFont(ofSize: 11)
         hint.textColor = .secondaryLabelColor
+        subsBox.target = self
+        subsBox.action = #selector(subsToggled)
+        subsBox.toolTip = "* " + OpaqueSubtitles.tip
         let opacity = NSGridView(views: [[NSTextField(labelWithString: "Lowest opacity:"), minPopup],
-                                         [NSGridCell.emptyContentView, hint]])
+                                         [NSGridCell.emptyContentView, hint],
+                                         [NSGridCell.emptyContentView, subsBox],
+                                         [NSTextField(labelWithString: "Bookmarks:"),
+                                          NSButton(title: "Bookmark Manager…", target: self, action: #selector(openBookmarks))]])
         opacity.column(at: 0).xPlacement = .trailing
         opacity.rowSpacing = 6
-        let line = NSBox(); line.boxType = .separator
-        let line2 = NSBox(); line2.boxType = .separator
+        opacity.row(at: 3).topPadding = 6
 
         adBox.target = self
         adBox.action = #selector(adToggled)
@@ -593,7 +607,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         adClear.controlSize = .small
         for l in [adStatus, adAllowed] { l.font = .systemFont(ofSize: 11); l.textColor = .secondaryLabelColor }
         let adNote = NSTextField(wrappingLabelWithString: "Ads pay for many of the sites you visit. On sites you want to support, "
-            + "click the shield in the toolbar to turn the ad blocker off for that site only; click it again to block ads there again. "
+            + "click the shield in the toolbar and switch the site off to allow its ads; switch it on again to block them. "
             + "Uses the public EasyList, EasyPrivacy and AdGuard Turkish filter lists, refreshed every few days.")
         adNote.font = .systemFont(ofSize: 11)
         adNote.textColor = .secondaryLabelColor
@@ -625,37 +639,49 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         dnsGrid.insertRow(at: 1, with: [NSGridCell.emptyContentView, vpnStatus])
         dnsGrid.insertRow(at: 2, with: [NSGridCell.emptyContentView, vpnNote])
         dnsGrid.row(at: 3).topPadding = 8
-        vpnNote.widthAnchor.constraint(equalToConstant: 400).isActive = true
+        vpnNote.widthAnchor.constraint(equalToConstant: 470).isActive = true
         adStack.addArrangedSubview(dnsGrid)
         adStack.setCustomSpacing(14, after: adClear)
-        let stack = NSStackView(views: [opacity, line, adStack, line2, panic])
+        func section(_ title: String, _ views: [NSView]) -> GlassPanel {
+            let s = NSStackView(views: [Brand.heading(title)] + views)
+            s.orientation = .vertical
+            s.alignment = .leading
+            s.spacing = 6
+            return GlassPanel(s, inset: 12)
+        }
+        let head = NSStackView(views: [Brand.heading("Settings", size: 26, color: .labelColor), NSView(), Brand.mascotView(height: 46, facingLeft: true)])
+        head.alignment = .bottom
+        let panels = [section("General", [opacity]), section("Privacy", [adStack]), section("Panic button", [panic])]
+        let stack = NSStackView(views: [head] + panels)
         stack.orientation = .vertical
         stack.alignment = .leading
-        stack.spacing = 14
-        stack.edgeInsets = NSEdgeInsets(top: 20, left: 20, bottom: 20, right: 20)
+        stack.spacing = 10
+        stack.setCustomSpacing(4, after: head)
+        stack.edgeInsets = NSEdgeInsets(top: 28, left: 20, bottom: 14, right: 20)
         stack.translatesAutoresizingMaskIntoConstraints = false
-        let root = NSView()
+        let root = Brand.dress(w)
         root.addSubview(stack)
         NSLayoutConstraint.activate([
             stack.leadingAnchor.constraint(equalTo: root.leadingAnchor), stack.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             stack.topAnchor.constraint(equalTo: root.topAnchor), stack.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             hint.widthAnchor.constraint(equalToConstant: 300),
-            line.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
-            line2.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
+            head.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
             adNote.widthAnchor.constraint(equalToConstant: 500),
-            dnsNote.widthAnchor.constraint(equalToConstant: 400),
+            dnsNote.widthAnchor.constraint(equalToConstant: 470),
             adAllowed.widthAnchor.constraint(equalToConstant: 500),
-        ])
-        w.contentView = root
+        ] + panels.map { $0.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40) })
+        Brand.deepenNotes(in: root)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbMinOpacity, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbAdBlock, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbVPN, object: nil)
         refresh()
+        w.setContentSize(root.fittingSize)   // so it's centred at its full height
         w.center()
     }
     required init?(coder: NSCoder) { fatalError() }
     @objc func refresh() {
         minPopup.selectItem(withTag: Int((minOpacity * 100).rounded()))
+        subsBox.state = OpaqueSubtitles.enabled ? .on : .off
         adBox.state = AdBlock.enabled ? .on : .off
         dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
         vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
@@ -672,7 +698,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func adToggled() { AdBlock.enabled = adBox.state == .on }
     @objc func adUpdateNow() { AdBlock.update() }
     @objc func adClearAllowed() { AdBlock.allowed = [] }
+    @objc func openBookmarks() { BookmarkManager.show() }
     @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
+    @objc func subsToggled() { OpaqueSubtitles.enabled = subsBox.state == .on }
     func windowWillClose(_ n: Notification) { panic.siteChanged() }
     override func showWindow(_ sender: Any?) {
         window?.delegate = self
@@ -732,18 +760,32 @@ final class TabView: NSView {
 
 // MARK: window
 
-final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate, NSWindowDelegate {
+final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate, NSWindowDelegate, NSPopoverDelegate,
+                               NSMenuItemValidation {
     var tabs: [WKWebView] = []
     var current = 0
     var web: WKWebView { tabs[current] }
     var observers: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
+    lazy var subtitles = SubtitleOverlay(owner: self)
 
     let stage = NSView()
     let bar = DragView()
     let tabRow = NSStackView()
-    let urlField = NSTextField()
+    let urlField = AddressField()
+    lazy var bookmarkBar = BookmarkBar { [weak self] u, newTab in self?.open(u, newTab: newTab) }
+    var star: NSButton!
+    var bookmarkPopover: NSPopover?
+    var bookmarkFromStar = false
     let slider = NSSlider(value: 1, minValue: 0.5, maxValue: 1, target: nil, action: nil)
     let popover = NSPopover()
+    lazy var shieldPopover: NSPopover = {
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        p.delegate = self
+        p.contentViewController = ShieldPanel(url: { [weak self] in self?.web.url }, toggleSite: { [weak self] in self?.toggleSiteAdBlock() })
+        return p
+    }()
     var pinButton: NSButton!
     var shieldButton: NSButton!
     let findBar = DragView()
@@ -751,7 +793,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     let findStatus = NSTextField(labelWithString: "")
     var hideTimer: Timer?
     var hoverTimer: Timer?
-    let barHeight: CGFloat = 62
+    var clickMonitor: Any?
+    var barHeight: CGFloat { BookmarkBar.shown ? 89 : 62 }
+    var barHeightConstraint: NSLayoutConstraint!
     let revealZone: CGFloat = 6
 
     init(urls: [URL], selected: Int = 0) {
@@ -776,9 +820,19 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         buildBar(in: root)
         buildFindBar(in: root)
         // Poll the pointer: works while another app is active, where mouse-moved events don't arrive.
-        hoverTimer = Timer.scheduledTimer(withTimeInterval: 0.08, repeats: true) { [weak self] _ in self?.pollPointer() }
+        // Common modes: it also runs during a drag, so dragging a link to the top edge shows the bookmarks bar.
+        hoverTimer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.pollPointer() }
+        RunLoop.main.add(hoverTimer!, forMode: .common)
+        // A double-click on an empty part of the top bar does what it does on a title bar.
+        clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
+            guard let self, e.clickCount == 2, e.window === self.window, let root = self.window?.contentView,
+                  let v = root.hitTest(root.superview?.convert(e.locationInWindow, from: nil) ?? e.locationInWindow),
+                  v.isDescendant(of: self.bar), !(v is NSControl), !(v is TabView), !(v.superview is TabView) else { return e }
+            self.titleBarDoubleClick()
+            return nil
+        }
 
-        applyMinOpacity()
+        slider.minValue = minOpacity
         setOpacity(defaults.object(forKey: "opacity") as? Double ?? 1)
         w.level = defaults.bool(forKey: "onTop") ? .floating : .normal
         updatePin()
@@ -787,6 +841,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         NotificationCenter.default.addObserver(self, selector: #selector(prepareCover), name: .sfwbPanicPrefs, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(adBlockChanged), name: .sfwbAdBlock, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(vpnChanged), name: .sfwbVPN, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(applyBookmarksBar), name: .sfwbBookmarksBar, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateStar), name: .sfwbBookmarks, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updateSubtitles), name: .sfwbSubtitles, object: nil)
         if !w.setFrameUsingName("SFWBMain") { w.center() }
         w.setFrameAutosaveName("SFWBMain")
 
@@ -815,6 +872,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         AdBlock.apply(to: cfg.userContentController, url: nil)
         WebRTCGuard.apply(to: cfg.userContentController)
         if let js = fillJS { cfg.userContentController.addUserScript(WKUserScript(source: js, injectionTime: .atDocumentStart, forMainFrameOnly: false)) }
+        SubtitleOverlay.install(in: cfg.userContentController, handler: subtitles)
         let v = WKWebView(frame: .zero, configuration: cfg)
         v.customUserAgent = safariUA
         v.allowsBackForwardNavigationGestures = true
@@ -846,6 +904,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         pin(web, in: stage)
         showURL()
         tabsChanged()
+        subtitles.update()
         if web.url == nil { focusAddress() } else { window?.makeFirstResponder(web) }
     }
 
@@ -893,15 +952,17 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     lazy var tabBarMenu: NSMenu = {
         let m = NSMenu()
         for (title, sel) in [("New Tab", #selector(newTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
-                             ("History", #selector(showHistory)), ("Bookmarks", #selector(showBookmarks)),
-                             ("Downloads", #selector(showDownloads)),
-                             ("Find on Page", #selector(showFind))] as [(String, Selector?)] {
+                             ("History", #selector(showHistory)), ("Bookmark Manager", #selector(showBookmarks)),
+                             ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)),
+                             ("Find on Page", #selector(showFind)), ("", nil),
+                             ("Settings…", #selector(openSettings))] as [(String, Selector?)] {
             guard let sel else { m.addItem(.separator()); continue }
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
         }
         return m
     }()
 
+    @objc func openSettings() { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
     @objc func newTab() { addTab(nil, at: current + 1) }
     @objc func closeCurrentTab() { closeTab(current) }
     @objc func nextTab() { select((current + 1) % tabs.count) }
@@ -918,21 +979,84 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         window?.makeFirstResponder(v)
     }
     @objc func showHistory() { showPage(historyURL, html: History.shared.html()) }
-    @objc func showBookmarks() { showPage(bookmarksURL, html: Bookmarks.shared.html()) }
-    @objc func toggleBookmark() {
+    @objc func showBookmarks() { BookmarkManager.opener = { [weak self] u, t in self?.open(u, newTab: t) }; BookmarkManager.show() }
+    func open(_ u: URL, newTab: Bool) {
+        if newTab { addTab(u, select: false, at: current + 1) } else { web.load(URLRequest(url: u)); window?.makeFirstResponder(web) }
+    }
+    @objc func toggleBookmarksBar() { BookmarkBar.shown.toggle() }
+    @objc func applyBookmarksBar() {
+        bookmarkBar.isHidden = !BookmarkBar.shown
+        barHeightConstraint.constant = barHeight
+    }
+    func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleBookmarksBar) { item.title = BookmarkBar.shown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar" }
+        return true
+    }
+    /// ⌘D and the star: bookmarks the page on the bar at once, then opens the editor growing out of the star.
+    @objc func bookmarkPage() {
         guard let u = web.url, u.scheme == "http" || u.scheme == "https" else { NSSound.beep(); return }
-        let on = Bookmarks.shared.toggle(url: u, title: web.title ?? "")
-        let tip = NSTextField(labelWithString: on ? "Bookmarked" : "Bookmark removed")
-        tip.font = .systemFont(ofSize: 12, weight: .medium)
-        tip.wantsLayer = true
-        tip.drawsBackground = true
-        tip.backgroundColor = NSColor.windowBackgroundColor.withAlphaComponent(0.9)
-        tip.translatesAutoresizingMaskIntoConstraints = false
-        guard let root = window?.contentView else { return }
-        root.addSubview(tip)
-        NSLayoutConstraint.activate([tip.centerXAnchor.constraint(equalTo: root.centerXAnchor),
-                                     tip.topAnchor.constraint(equalTo: root.topAnchor, constant: 12)])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { tip.removeFromSuperview() }
+        if bookmarkPopover?.isShown == true { bookmarkPopover?.performClose(nil); return }
+        if Date().timeIntervalSince(bookmarkClosedAt) < 0.3 { return }
+        let existing = Bookmarks.shared.find(url: u.absoluteString)
+        let n = existing ?? Bookmarks.shared.add(title: web.title ?? "", url: u.absoluteString)
+        Favicons.capture(web)
+        showBar()
+        star.isHidden = false
+        editBookmark(n, from: star, isNew: existing == nil)
+    }
+    func editBookmark(_ n: BookmarkNode, from v: NSView, isNew: Bool = false) {
+        let e = BookmarkEditor(n, isNew: isNew, showsURL: v !== star)
+        let p = NSPopover()
+        p.behavior = .transient
+        p.animates = true
+        p.delegate = self
+        p.contentViewController = e
+        e.close = { [weak p] in p?.performClose(nil) }
+        bookmarkPopover = p
+        bookmarkFromStar = v === star
+        if bookmarkFromStar { morphStar(out: true) }
+        p.show(relativeTo: v.bounds, of: v, preferredEdge: .maxY)
+    }
+    /// The star swells and fades as the popover grows out of it, and pops back when it closes.
+    func morphStar(out: Bool) {
+        star.wantsLayer = true
+        guard let l = star.layer else { return }
+        let c = CGPoint(x: star.bounds.midX, y: star.bounds.midY)
+        func scale(_ k: CGFloat) -> NSValue {
+            NSValue(caTransform3D: CATransform3DConcat(CATransform3DConcat(CATransform3DMakeTranslation(-c.x, -c.y, 0), CATransform3DMakeScale(k, k, 1)),
+                                                       CATransform3DMakeTranslation(c.x, c.y, 0)))
+        }
+        let grow = CABasicAnimation(keyPath: "transform")
+        grow.fromValue = scale(out ? 1 : 0.4); grow.toValue = scale(out ? 1.6 : 1)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = out ? 1 : 0; fade.toValue = out ? 0 : 1
+        let g = CAAnimationGroup()
+        g.animations = [grow, fade]
+        g.duration = out ? 0.18 : 0.25
+        g.timingFunction = CAMediaTimingFunction(name: out ? .easeIn : .easeOut)
+        l.opacity = out ? 0 : 1
+        l.add(g, forKey: "morph")
+    }
+    @objc func updateStar() {
+        guard star != nil, !tabs.isEmpty else { return }
+        let u = web.url, on = u.map { Bookmarks.shared.find(url: $0.absoluteString) != nil } ?? false
+        star.image = NSImage(systemSymbolName: on ? "star.fill" : "star", accessibilityDescription: on ? "Edit bookmark" : "Bookmark this page")
+        star.contentTintColor = on ? .controlAccentColor : .secondaryLabelColor
+        star.toolTip = on ? "Edit bookmark (⌘D)" : "Bookmark this page (⌘D)"
+        star.isHidden = !(u?.scheme == "http" || u?.scheme == "https")
+    }
+    /// What a double-click on a title bar does, chosen in System Settings › Desktop & Dock. Zooming again restores the frame.
+    var unzoomedFrame: NSRect?
+    func titleBarDoubleClick() {
+        guard let w = window, let screen = w.screen, !w.styleMask.contains(.fullScreen) else { return }
+        let pref = defaults.string(forKey: "AppleActionOnDoubleClick") ?? (defaults.bool(forKey: "AppleMiniaturizeOnDoubleClick") ? "Minimize" : "Maximize")
+        switch pref {
+        case "Minimize": w.miniaturize(nil)
+        case "None": break
+        default:
+            if let old = unzoomedFrame, w.frame == screen.visibleFrame { unzoomedFrame = nil; w.setFrame(old, display: true, animate: true) }
+            else { unzoomedFrame = w.frame; w.setFrame(screen.visibleFrame, display: true, animate: true) }
+        }
     }
     @objc func showDownloads() { showPage(downloadsURL, html: Downloads.shared.html()) }
     @objc func refreshDownloads() {
@@ -964,8 +1088,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
             bar.leadingAnchor.constraint(equalTo: root.leadingAnchor),
             bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             bar.topAnchor.constraint(equalTo: root.topAnchor),
-            bar.heightAnchor.constraint(equalToConstant: barHeight),
         ])
+        barHeightConstraint = bar.heightAnchor.constraint(equalToConstant: barHeight)
+        barHeightConstraint.isActive = true
 
         tabRow.spacing = 4
         tabRow.menu = tabBarMenu
@@ -978,9 +1103,19 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         urlField.target = self
         urlField.action = #selector(go)
         urlField.translatesAutoresizingMaskIntoConstraints = false
+        star = NSButton(image: NSImage(systemSymbolName: "star", accessibilityDescription: "Bookmark this page")!, target: self, action: #selector(bookmarkPage))
+        star.isBordered = false
+        star.imageScaling = .scaleProportionallyDown
+        star.translatesAutoresizingMaskIntoConstraints = false
+        urlField.addSubview(star)
+        NSLayoutConstraint.activate([star.trailingAnchor.constraint(equalTo: urlField.trailingAnchor, constant: -5),
+                                     star.centerYAnchor.constraint(equalTo: urlField.centerYAnchor),
+                                     star.widthAnchor.constraint(equalToConstant: 16), star.heightAnchor.constraint(equalToConstant: 16)])
+        bookmarkBar.edit = { [weak self] n, v in self?.editBookmark(n, from: v) }
+        bookmarkBar.translatesAutoresizingMaskIntoConstraints = false
 
         pinButton = button("pin", "Keep on top", #selector(togglePin))
-        shieldButton = button("shield.lefthalf.filled", "Ad blocker", #selector(toggleSiteAdBlock))
+        shieldButton = button("shield.lefthalf.filled", "Ad blocker, VPN and DNS", #selector(toggleShield(_:)))
         let tools = NSStackView(views: [button("xmark", "Close window", #selector(closeWindow)),
                                         button("chevron.left", "Back", #selector(back)),
                                         button("chevron.right", "Forward", #selector(forward)),
@@ -991,7 +1126,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                                         button("circle.lefthalf.filled", "Opacity", #selector(toggleOpacity(_:))),
                                         pinButton])
         tools.spacing = 6
-        let rows = NSStackView(views: [tabRow, tools])
+        let rows = NSStackView(views: [tabRow, tools, bookmarkBar])
         rows.orientation = .vertical
         rows.alignment = .leading
         rows.spacing = 5
@@ -1003,7 +1138,10 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
             rows.topAnchor.constraint(equalTo: bar.topAnchor),
             tabRow.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -20),
             tools.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -20),
+            bookmarkBar.widthAnchor.constraint(equalTo: rows.widthAnchor, constant: -20),
+            bookmarkBar.heightAnchor.constraint(equalToConstant: 22),
         ])
+        bookmarkBar.isHidden = !BookmarkBar.shown
 
         slider.target = self
         slider.action = #selector(opacityChanged)
@@ -1111,7 +1249,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
     func hideBar() {
         let editing = window?.firstResponder === urlField.currentEditor()
-        if editing || popover.isShown { return }
+        // An open popover is anchored in the bar: hiding the bar would close it under the pointer.
+        if editing || popover.isShown || shieldPopover.isShown || bookmarkPopover?.isShown == true || FolderPanel.isOpen { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; bar.animator().alphaValue = 0 },
                                             completionHandler: { [weak self] in if self?.bar.alphaValue == 0 { self?.bar.isHidden = true } })
     }
@@ -1140,9 +1279,26 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         guard !tabs.isEmpty, shieldButton != nil else { return }
         let on = AdBlock.active(for: web.url), site = AdBlock.site(web.url)
         shieldButton.image = NSImage(systemSymbolName: on ? "shield.lefthalf.filled" : "shield.slash", accessibilityDescription: "Ad blocker")
-        shieldButton.toolTip = !AdBlock.enabled ? "The ad blocker is off. Click to turn it on."
-            : on ? "Blocking ads\(site.map { " on \($0)" } ?? ""). Click to allow ads on this site, to support it."
-            : "Ads are allowed on \(site ?? "this site"). Click to block them again."
+shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
+            : on ? "Blocking ads\(site.map { " on \($0)" } ?? "")." : "Ads are allowed on \(site ?? "this site").")
+            + " Click for the ad blocker, VPN and DNS."
+    }
+    @objc func toggleShield(_ sender: NSButton) {
+        // A click on the shield first closes the transient panel (mouse down outside it), then lands here: don't reopen it.
+        if shieldPopover.isShown { shieldPopover.performClose(nil); return }
+        if Date().timeIntervalSince(shieldClosedAt) < 0.3 { return }
+        shieldPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
+    }
+    var shieldClosedAt = Date.distantPast
+    var bookmarkClosedAt = Date.distantPast
+    func popoverWillClose(_ n: Notification) {
+        guard let p = n.object as? NSPopover, p === bookmarkPopover else { return }
+        (p.contentViewController as? BookmarkEditor)?.apply()
+        if bookmarkFromStar { morphStar(out: false) }
+    }
+    func popoverDidClose(_ n: Notification) {
+        if (n.object as? NSPopover) === shieldPopover { shieldClosedAt = Date() }
+        if (n.object as? NSPopover) === bookmarkPopover { bookmarkClosedAt = Date(); bookmarkPopover = nil; scheduleHide() }
     }
     @objc func toggleSiteAdBlock() {
         if !AdBlock.enabled { AdBlock.enabled = true }
@@ -1156,6 +1312,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     func showURL() {
         guard !tabs.isEmpty else { return }
         updateShield()
+        updateStar()
         let u = web.url
         urlField.stringValue = (u == nil || u?.absoluteString == "about:blank") ? "" : u!.absoluteString
     }
@@ -1191,7 +1348,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         window?.alphaValue = CGFloat(v)
         slider.doubleValue = v
         defaults.set(v, forKey: "opacity")
+        updateSubtitles()
     }
+    @objc func updateSubtitles() { if !tabs.isEmpty { subtitles.update() } }
     @objc func applyMinOpacity() {
         slider.minValue = minOpacity
         setOpacity(Double(window?.alphaValue ?? 1))
@@ -1234,6 +1393,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
             pin(v, in: root)
         }
         cover = v
+        subtitles.update()
         alphaBeforeCover = window?.alphaValue ?? 1
         window?.alphaValue = 1
         bar.isHidden = true
@@ -1245,6 +1405,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         if v === readyCover { v.isHidden = true } else { v.removeFromSuperview() }
         cover = nil
         window?.alphaValue = alphaBeforeCover
+        subtitles.update()
         window?.makeFirstResponder(web)
     }
     @objc func opacityUp() { setOpacity(slider.doubleValue + 0.1) }
@@ -1264,6 +1425,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     // MARK: web delegates
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let u = webView.url { History.shared.add(url: u, title: webView.title ?? "") }
+        Favicons.capture(webView)
         tabsChanged()
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
@@ -1302,8 +1464,17 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
 
+    // The opaque subtitle copy goes the moment the window does, and comes back with it.
+    func windowWillMiniaturize(_ n: Notification) { subtitles.hide() }
+    func windowDidDeminiaturize(_ n: Notification) { subtitles.update() }
+    func windowDidEnterFullScreen(_ n: Notification) { subtitles.update() }
+    func windowDidExitFullScreen(_ n: Notification) { subtitles.update() }
+
     func windowWillClose(_ n: Notification) {
+        subtitles.hide()
         hoverTimer?.invalidate()
+        if let m = clickMonitor { NSEvent.removeMonitor(m) }
+        FolderPanel.closeAll()
         saveSession()
         tabs.forEach { $0.stopLoading(); $0.removeFromSuperview() }
         (NSApp.delegate as? AppDelegate)?.controllers.removeAll { $0 === self }
@@ -1368,11 +1539,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             for c in controllers {
                 c.tabs.forEach { $0.setAllMediaPlaybackSuspended(false, completionHandler: nil) }
                 c.hideCover()
-                c.window?.deminiaturize(nil)
+                c.window?.deminiaturizeToFormerSize()
             }
             NSApp.activate(ignoringOtherApps: true)
+            controllers.forEach { $0.updateSubtitles() }
             return
         }
+        controllers.forEach { $0.subtitles.hide() }   // first, before anything else moves
         switch PanicPrefs.action {
         case .quit:
             VPN.shared.stop()
@@ -1381,7 +1554,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             panicked = true
             for c in controllers {
                 c.tabs.forEach { $0.pauseAllMediaPlayback(completionHandler: nil); $0.setAllMediaPlaybackSuspended(true, completionHandler: nil) }
-                if PanicPrefs.action == .cover { c.showCover(PanicPrefs.coverTarget) } else { c.window?.miniaturize(nil) }
+                if PanicPrefs.action == .cover { c.showCover(PanicPrefs.coverTarget) } else { c.window?.shrinkAndMiniaturize() }
             }
         }
     }
@@ -1449,14 +1622,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                      item("Zoom Out", #selector(B.zoomOut), "-"),
                      item("Actual Size", #selector(B.zoomReset), "0"),
                      .separator(),
+                     item("Hide Bookmarks Bar", #selector(B.toggleBookmarksBar), "b", [.command, .shift]),
+                     .separator(),
                      item("Fill Window with Video", #selector(B.toggleFill), "f", [.command, .shift]),
                      item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
                      .separator(),
                      item("More Opaque", #selector(B.opacityUp), up, [.command, .option]),
                      item("More Transparent", #selector(B.opacityDown), down, [.command, .option]),
                      item("Keep on Top", #selector(B.togglePin), "t", [.command, .option])])
-        sub("Bookmarks", [item("Bookmark This Page", #selector(B.toggleBookmark), "d"),
-                          item("Show Bookmarks", #selector(B.showBookmarks), "o", [.command, .shift])])
+        let oldManagerKey = item("Bookmark Manager", #selector(B.showBookmarks), "o", [.command, .shift])
+        oldManagerKey.isHidden = true
+        oldManagerKey.allowsKeyEquivalentWhenHidden = true
+        sub("Bookmarks", [item("Bookmark This Page…", #selector(B.bookmarkPage), "d"),
+                          item("Bookmark Manager", #selector(B.showBookmarks), "b", [.command, .option]), oldManagerKey,
+                          item("Hide Bookmarks Bar", #selector(B.toggleBookmarksBar), "b", [.command, .shift])])
         sub("History", [item("Show History", #selector(B.showHistory), "h"),
                         item("Downloads", #selector(B.showDownloads), "j"),
                         item("Back", #selector(B.back), "["),

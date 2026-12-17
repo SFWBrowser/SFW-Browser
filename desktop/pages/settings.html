@@ -1,26 +1,34 @@
 <!doctype html>
 <html><head><meta charset="utf-8"><title>SFW Browser Settings</title><link rel="stylesheet" href="sfwb://assets/style.css">
 <style>
+  @font-face { font-family: "Bagel Fat One"; src: url(bagel-fat-one.woff2) format("woff2"); font-display: block; }
   .grid { display: grid; grid-template-columns: max-content 1fr; gap: 8px 10px; align-items: baseline; }
   .grid > .label { text-align: right; }
-  #record.on { outline: 2px solid #6ae; }
+  #record.on { outline: 2px solid var(--accent); }
+  .star { cursor: help; }
+  .data { display: flex; flex-wrap: wrap; gap: 6px; }
+  .data h2 { width: 100%; }
 </style></head>
-<body>
+<body class="brand">
 <!-- Settings. With ?first=1 (first launch) only the panic part is shown. -->
-<div id="intro" hidden>
-  <h1>Set up your panic shortcut</h1>
-  <p class="note">Press it anywhere, even while another app is in front. You can change all of this later in Settings (Ctrl+,).</p>
-</div>
+<header class="brand-head">
+  <div><h1 id="title">Settings</h1>
+    <p class="note" id="intro" hidden>Press it anywhere, even while another app is in front. You can change all of this later in Settings (Ctrl+,).</p></div>
+  <img class="mascot" src="chameleon.png" alt="">
+</header>
 
 <section class="full">
+  <h2>General</h2>
   <div class="grid">
     <span class="label">Lowest opacity:</span>
     <div><select id="minOpacity"></select>
-      <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p></div>
+      <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p>
+      <label id="opaqueSubsRow" title="* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque."><input type="checkbox" id="opaqueSubs"> Keep subtitles<span class="star">*</span> opaque</label></div>
   </div>
 </section>
 
 <section class="full">
+  <h2>Privacy</h2>
   <label><input type="checkbox" id="adblock"> Block ads, trackers and ad pop-ups</label>
   <p class="note"><span id="adStatus"></span> <button id="updateLists">Update Lists Now</button></p>
   <p class="note">Ads pay for many of the sites you visit. On sites you want to support, click the shield in the toolbar to turn the
@@ -43,6 +51,7 @@
 </section>
 
 <section>
+  <h2 class="full">Panic button</h2>
   <div class="grid">
     <span class="label">Panic shortcut:</span>
     <div><select id="key"></select> <button id="record">Record…</button>
@@ -66,8 +75,9 @@
   </div>
 </section>
 
-<section class="full">
-  <span class="label">Your data:</span>
+<section class="full data">
+  <h2>Your data</h2>
+  <button id="bookmarks">Bookmark Manager…</button>
   <button id="openImport">Import from Another Browser…</button>
   <button id="importCSV">Import Passwords from CSV…</button>
   <button id="exportCSV">Export Passwords to CSV…</button>
@@ -81,17 +91,20 @@ const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
 const set = (key, value) => call('set', key, value);
 const first = new URLSearchParams(location.search).has('first');
 $('intro').hidden = !first;
+if (first) $('title').textContent = 'Set up your panic shortcut';
 $('doneRow').hidden = !first;
-for (const s of document.querySelectorAll('section.full')) s.hidden = first;
+for (const s of document.querySelectorAll('.full')) s.hidden = first;
 let s;
 
 for (let p = 10; p <= 90; p += 10) $('minOpacity').add(new Option(p + '%', p / 100));
 $('minOpacity').onchange = e => set('minOpacity', Number(e.target.value));
+$('opaqueSubs').onchange = e => set('opaqueSubs', e.target.checked);
 $('adblock').onchange = e => set('adblock', e.target.checked);
 $('updateLists').onclick = () => call('updateLists');
 $('clearAllowed').onclick = () => call('clearAllowed');
 $('dns').onchange = e => set('dns', e.target.value);
 $('vpn').onchange = e => set('vpn', e.target.value);
+$('bookmarks').onclick = () => call('openBookmarkManager');
 $('openImport').onclick = () => call('openImport');
 $('importCSV').onclick = () => call('importCSV');
 $('exportCSV').onclick = () => call('exportCSV');
@@ -100,6 +113,7 @@ $('done').onclick = () => call('closeWindowOf');
 async function load() {
   s = await call('settings');
   $('minOpacity').value = String(s.minOpacity);
+  $('opaqueSubs').checked = s.opaqueSubs;
   $('adblock').checked = s.adblock;
   const when = s.adUpdated ? `, updated ${new Date(s.adUpdated).toLocaleString()}` : '';
   $('adStatus').textContent = s.adStatus + (s.adStatus === 'Up to date' ? when : '');

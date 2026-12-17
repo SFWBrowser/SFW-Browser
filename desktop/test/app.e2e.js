@@ -1,5 +1,5 @@
 // Runs the real app through Playwright and checks it from the main process and the pages: first launch, tabs,
-// shortcuts, address bar completion, find, bookmarks, history, zoom, fill window, opacity, keep on top, the ad blocker
+// shortcuts, address bar completion, find, bookmarks (the star, the bar, drag and drop, the manager), history, zoom, fill window, opacity, keep on top, the ad blocker
 // and its allow list, downloads, login autofill, the hover toolbar, panic, and that settings and tabs survive a restart.
 // Run: npm run test:app   (PLAYWRIGHT=<path to the playwright package> if it isn't installed here)
 // Network: only 127.0.0.1, plus the ad blocker's scriptlet resources from GitHub.
@@ -166,12 +166,97 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   ok(await until(async () => (await js('find', 'status.textContent')) === '1 of 1'), 'it finds text on the page: ' + await js('find', 'status.textContent'));
   await key('find', 'Escape');
   ok(await until(async () => !(await state()).find), 'Esc closes it');
+  // Bookmarks: the star's panel (Ctrl+D), the bar and its toggle, drag and drop on the bar, the manager.
+  const links = () => { const out = []; const walk = n => n.children.forEach(c => c.children ? walk(c) : out.push(c)); walk(readJSON('bookmarks.json')); return out; };
+  const barItems = () => js('bar', '[...document.querySelectorAll("#bmRow .bmi")].map(b => b.textContent)');
+  ok(await js('bar', '!star.hidden && !document.querySelector("#star .solid")'), 'the address field has an empty star');
   await key('tab', 'D', [CTRL]);
+  ok(await until(() => js('bar', '!starPanel.hidden && starPanel.classList.contains("anim") && document.activeElement === bmName && bmName.value === "Links"')),
+    'Ctrl+D opens the star panel, growing out of the star, with the name ready to edit');
+  ok(await until(() => js('bar', 'document.querySelector("#star .solid") !== null')), 'the star fills: the page is bookmarked at once');
   await sleep(600);
-  ok(readJSON('bookmarks.json')?.some(b => b.url === U('/links.html')), 'Ctrl+D bookmarks the page');
+  ok(links().some(b => b.url === U('/links.html')), 'and saved');
+  await js('bar', 'bmFolder.value = "new"; bmFolder.onchange({ target: bmFolder }); bmNewFolder.value = "E2E"; bmName.value = "My links"; bmDone.click()');
+  await sleep(600);
+  let tree = readJSON('bookmarks.json');
+  const e2eFolder = tree.children.find(c => c.title === 'E2E');
+  ok(e2eFolder?.children?.[0]?.title === 'My links' && !tree.children.some(c => c.url), 'Done renames it and moves it into a new folder on the bar');
+  ok(await until(() => js('bar', 'starPanel.hidden')), 'and closes the panel');
+  await js('bar', `Promise.all([sfwb.invoke('bmAdd', 'bar', undefined, { title: 'Page B', url: ${JSON.stringify(U('/b.html'))} }),
+    sfwb.invoke('bmAdd', 'bar', undefined, { title: 'Page C', url: ${JSON.stringify(U('/c.html'))} })])`);
+  ok(await until(async () => (await barItems()).join() === 'E2E,Page B,Page C'), 'the bar shows its folder and links in order');
+  // Drag and drop, through the page's own drag events: E2E to the end, then Page B into E2E.
+  const dragTo = (from, to, where) => js('bar', `(() => {
+    const items = [...document.querySelectorAll('#bmRow .bmi')], src = items.find(b => b.textContent === ${JSON.stringify(from)}), dst = items.find(b => b.textContent === ${JSON.stringify(to)});
+    const r = dst.getBoundingClientRect(), x = r.left + r.width * ${where}, y = r.top + r.height / 2, dt = new DataTransfer();
+    const ev = (t, el) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: x, clientY: y }));
+    ev('dragstart', src); ev('dragover', dst);
+    const shown = !dropLine.hidden || dst.classList.contains('drop');
+    ev('drop', dst); ev('dragend', src);
+    return shown;
+  })()`);
+  ok(await dragTo('E2E', 'Page C', 0.95), 'dragging along the bar shows where it goes');
+  ok(await until(async () => (await barItems()).join() === 'Page B,Page C,E2E'), 'and a drop reorders the bar');
+  await dragTo('Page B', 'E2E', 0.5);
+  ok(await until(async () => (await barItems()).join() === 'Page C,E2E'), 'dropping on a folder moves the link into it');
+  await sleep(600);
+  tree = readJSON('bookmarks.json');
+  ok(tree.children.find(c => c.title === 'E2E')?.children.map(c => c.title).join() === 'My links,Page B', 'the order is saved');
+  await js('bar', '[...document.querySelectorAll("#bmRow .bmi")].find(b => b.textContent === "E2E").click()');
+  ok(await until(() => js('bar', 'menus.length === 1 && [...menus[0].el.querySelectorAll(".bmi")].map(b => b.textContent).join() === "My links,Page B"')), 'a folder opens a menu of its contents');
+  ok(await js('bar', '!!menus[0].el.querySelector(".all")') && await inMain('return view("bar").getBounds().height > 89;'), 'with Open All in Tabs, and the toolbar grows to show it');
+  await js('bar', 'document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+  ok(await until(() => inMain('return view("bar").getBounds().height === 89;')), 'Escape closes it');
+  await js('bar', `(() => {
+    [...document.querySelectorAll('#bmRow .bmi')].find(b => b.textContent === 'E2E').click();
+    const src = [...menus[0].el.querySelectorAll('.bmi')].find(b => b.textContent === 'Page B'), dst = document.querySelector('#bmRow .bmi'), r = dst.getBoundingClientRect(), dt = new DataTransfer();
+    const ev = (t, el) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 2, clientY: r.top + 5 }));
+    ev('dragstart', src); ev('dragover', dst); ev('drop', dst); ev('dragend', src);
+  })()`);
+  ok(await until(async () => (await barItems()).join() === 'Page B,Page C,E2E'), 'a link dragged out of a folder menu lands on the bar');
+  await js('bar', `(() => {
+    const dt = new DataTransfer(), row = document.getElementById('bmRow'), r = row.getBoundingClientRect();
+    dt.setData('text/uri-list', ${JSON.stringify(U('/d.html'))});
+    dt.setData('text/html', '<a href="${U('/d.html')}">Dropped link</a>');
+    for (const t of ['dragover', 'drop']) row.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.right - 40, clientY: r.top + 5 }));
+  })()`);
+  ok(await until(async () => (await barItems()).join() === 'Page B,Page C,E2E,Dropped link'), 'a link dragged from a page onto the bar is bookmarked, named by its text');
+  await js('bar', `Promise.all(${JSON.stringify(['Page B', 'Dropped link'])}.map(t => sfwb.invoke('bmRemove', info.get([...info.values()].find(x => x.node.title === t).node.id).node.id)))`);
+  await until(async () => (await barItems()).join() === 'Page C,E2E');
+  await key('tab', 'B', [CTRL, 'shift']);
+  ok(await until(async () => await js('bar', 'document.getElementById("bmRow").hidden') && await inMain('return view("bar").getBounds().height === 62;')), 'Ctrl+Shift+B hides the bookmarks bar and the toolbar shrinks');
+  await sleep(600);
+  ok(readJSON('settings.json')?.bookmarksBar === false, 'which is remembered');
+  await key('tab', 'B', [CTRL, 'shift']);
+  ok(await until(async () => !await js('bar', 'document.getElementById("bmRow").hidden') && await inMain('return view("bar").getBounds().height === 89;')), 'and again shows it');
+  // Double click on the empty tab bar: maximize, and back.
+  const before0 = await inMain('return win.getBounds();');
+  await js('bar', 'document.getElementById("tabs").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+  ok(await until(() => inMain('return win.isMaximized();')), 'a double click on the empty tab bar maximizes the window');
+  await js('bar', 'document.getElementById("tabs").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+  ok(await until(() => inMain('return !win.isMaximized();')) && await until(async () => JSON.stringify(await inMain('return win.getBounds();')) === JSON.stringify(before0)), 'and again restores its size and place');
+  await js('bar', 'document.querySelector(".tab").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
+  await sleep(400);
+  ok(!(await inMain('return win.isMaximized();')), 'but not on a tab');
   await key('tab', 'O', [CTRL, 'shift']);
-  ok(await until(async () => (await state()).tabURL === 'sfwb://bookmarks/'), 'Ctrl+Shift+O opens bookmarks');
-  ok(await until(async () => (await js('tab', 'document.querySelector("a.row")?.href')) === U('/links.html')), 'the bookmark is listed');
+  ok(await until(async () => (await state()).tabURL === 'sfwb://bookmarks/'), 'Ctrl+Shift+O opens the bookmark manager');
+  ok(await until(async () => (await js('tab', '[...document.querySelectorAll("#list .item .n")].map(n => n.textContent).join()')) === 'Page C,E2E'), 'it lists the bar');
+  await js('tab', 'q.value = "my links"; q.oninput()');
+  ok(await until(async () => (await js('tab', 'document.querySelector("#list .item a.n")?.href')) === U('/links.html')), 'search finds the bookmark in its folder');
+  const listed = () => js('tab', '[...document.querySelectorAll("#list .item .n")].map(n => n.textContent).join()');
+  await js('tab', 'q.value = ""; openFolder("bar")');
+  await js('tab', `(() => {
+    const src = [...document.querySelectorAll('#list .item')].find(r => r.textContent.startsWith('Page C')), dst = [...document.querySelectorAll('#tree .tn')].find(t => t.textContent === 'E2E');
+    const r = dst.getBoundingClientRect(), dt = new DataTransfer();
+    const ev = (t, el) => el.dispatchEvent(new DragEvent(t, { bubbles: true, cancelable: true, dataTransfer: dt, clientX: r.left + 10, clientY: r.top + 5 }));
+    ev('dragstart', src); ev('dragover', dst); ev('drop', dst); ev('dragend', src);
+  })()`);
+  ok(await until(async () => (await listed()) === 'E2E'), 'in the manager, a row dragged onto a folder in the tree moves into it');
+  await js('tab', '[...document.querySelectorAll("#list .item")][0].querySelector(".del").click()');
+  ok(await until(async () => (await listed()) === '' && await js('tab', '!toast.hidden && toastText.textContent.includes("E2E")')), 'Delete removes a folder and offers Undo');
+  await js('tab', 'document.getElementById("undo").click()');
+  ok(await until(async () => (await listed()) === 'E2E'), 'Undo puts it back');
+  ok(await until(() => readJSON('bookmarks.json')?.children[0]?.children?.map(c => c.title).join() === 'My links,Page C'), 'with its contents, saved');
   await key('tab', 'H', [CTRL]);
   ok(await until(async () => (await state()).tabURL === 'sfwb://history/'), 'Ctrl+H opens history');
   const hist = await until(async () => { const h = await js('tab', '({ days: document.querySelectorAll("h2").length, rows: [...document.querySelectorAll("a.row")].map(a => a.href) })'); return h.rows.length >= 3 && h; });
@@ -259,11 +344,17 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   ok(await until(async () => (await js('tab', 'getComputedStyle(document.querySelector(".ad-banner")).display')) === 'none'), 'ad elements are hidden');
   ok(await js('bar', 'document.querySelector("#shield .solid") !== null'), 'the shield shows blocking is on');
   await js('bar', 'document.getElementById("shield").click()');
-  ok(await until(async () => (await js('tab', 'window.loaded')) === 1), 'the shield allows ads on this site (and reloads)');
+  ok(await until(() => js('bar', '!$("shieldPanel").hidden && $("siteName").textContent === "On 127.0.0.1" && $("siteOn").checked')),
+    'the shield opens its panel, with "On 127.0.0.1" switched on');
+  await js('bar', '$("siteOn").click()');
+  ok(await until(async () => (await js('tab', 'window.loaded')) === 1), 'its site switch allows ads on this site (and reloads)');
+  ok(await until(() => js('bar', '!$("siteOn").checked')), 'and the switch follows');
   await sleep(500);
   ok(readJSON('settings.json')?.adblockAllow?.includes('127.0.0.1'), 'the allowed site is saved');
-  await js('bar', 'document.getElementById("shield").click()');
-  ok(await until(async () => (await js('tab', 'window.failed')) === 1), 'clicking it again blocks them again');
+  await js('bar', '$("siteOn").click()');
+  ok(await until(async () => (await js('tab', 'window.failed')) === 1), 'switching it on again blocks them again');
+  await js('bar', 'document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }))');
+  ok(await js('bar', '$("shieldPanel").hidden'), 'Escape closes the panel');
   const before = (await state()).tabs.length;
   await js('tab', `location.href = ${JSON.stringify(U('/links.html'))}`);
   await loaded(U('/links.html'));

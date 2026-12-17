@@ -107,6 +107,97 @@ function passwordHost(s) {
   return h.toLowerCase().replace(/^www\./, '');
 }
 
+// Bookmarks: a tree whose root is the bookmarks bar. A folder has `children`, a link has `url`; order is array order.
+// Version 1 was a flat list of { title, url, folder: "A/B", date }.
+
+const isFolder = n => Array.isArray(n?.children);
+
+/** Version 1 or 2 data -> a version 2 tree. Old items keep their order; an item without a folder goes on the bar
+ *  itself, an item in "A/B" goes into folder B inside folder A on the bar (created in the order first seen). */
+function bmMigrate(data) {
+  if (data && !Array.isArray(data) && isFolder(data)) {
+    data.id = 'bar';
+    const all = [];
+    const walk = n => { for (const c of n.children) { all.push(c); if (isFolder(c)) walk(c); } };
+    walk(data);
+    data.next = all.reduce((m, c) => Math.max(m, (parseInt(c.id, 10) || 0) + 1), data.next || 1);
+    for (const c of all) if (!c.id) c.id = String(data.next++);
+    return data;
+  }
+  const root = { id: 'bar', title: 'Bookmarks bar', children: [], next: 1 };
+  for (const b of Array.isArray(data) ? data : []) {
+    if (!b || typeof b.url !== 'string') continue;
+    bmAdd(root, bmFolderPath(root, b.folder || '').id, { title: b.title || b.url, url: b.url, date: b.date });
+  }
+  return root;
+}
+
+/** The node with this id: { node, parent, index }, or null. */
+function bmFind(root, id) {
+  if (root.id === id) return { node: root, parent: null, index: -1 };
+  const walk = n => {
+    for (const [index, c] of n.children.entries()) {
+      if (c.id === id) return { node: c, parent: n, index };
+      const r = isFolder(c) && walk(c);
+      if (r) return r;
+    }
+    return null;
+  };
+  return isFolder(root) ? walk(root) : null;
+}
+
+/** The folder at "A/B" under the bar, made if missing. */
+function bmFolderPath(root, p) {
+  let f = root;
+  for (const name of String(p).split('/').filter(Boolean)) {
+    f = f.children.find(c => isFolder(c) && c.title === name) || bmAdd(root, f.id, { title: name, children: [] });
+  }
+  return f;
+}
+
+/** Adds a link ({ title, url }) or a folder ({ title, children: [] }) to a folder, at index (default: the end). */
+function bmAdd(root, parentId, item, index) {
+  const p = bmFind(root, parentId)?.node;
+  if (!isFolder(p)) return null;
+  const node = isFolder(item) ? { id: String(root.next++), title: String(item.title || 'New folder'), children: [] }
+    : { id: String(root.next++), title: String(item.title || item.url), url: String(item.url), date: item.date ?? Date.now(), ...(item.icon ? { icon: item.icon } : {}) };
+  p.children.splice(Number.isInteger(index) ? Math.max(0, Math.min(index, p.children.length)) : p.children.length, 0, node);
+  return node;
+}
+
+/** Moves a node into a folder before the child now at index (as a drop shows it, counting the node itself).
+ *  A folder can't go into itself or its subfolders. */
+function bmMove(root, id, parentId, index) {
+  const src = bmFind(root, id), dst = bmFind(root, parentId);
+  if (!src?.parent || !isFolder(dst?.node) || bmFind(src.node, parentId)) return false;
+  const kids = dst.node.children;
+  if (!Number.isInteger(index)) index = kids.length;
+  if (kids === src.parent.children && index > src.index) index--;
+  src.parent.children.splice(src.index, 1);
+  kids.splice(Math.max(0, Math.min(index, kids.length)), 0, src.node);
+  return true;
+}
+
+/** Removes a node; what it returns puts it back with bmRestore. */
+function bmRemove(root, id) {
+  const f = bmFind(root, id);
+  if (!f?.parent) return null;
+  f.parent.children.splice(f.index, 1);
+  return { node: f.node, parentId: f.parent.id, index: f.index };
+}
+function bmRestore(root, removed) {
+  const p = bmFind(root, removed.parentId)?.node || root;
+  p.children.splice(Math.min(removed.index, p.children.length), 0, removed.node);
+}
+
+/** Every link, in the order the bar and its folders show them. */
+function bmLinks(root) {
+  const out = [];
+  const walk = n => { for (const c of n.children) if (isFolder(c)) walk(c); else out.push(c); };
+  walk(root);
+  return out;
+}
+
 // Secure DNS choices, the same as the macOS version.
 const DNS_CHOICES = [
   { id: 'system', name: 'System DNS (off)', url: '' },
@@ -122,7 +213,7 @@ const DNS_CHOICES = [
 const PANIC_CANDIDATES = ['Alt+Shift+Z', 'Alt+Escape', 'Alt+`', 'Control+Escape', 'Control+`', 'Control+Alt+Space', 'Control+Alt+Shift+H'];
 
 // The browser's own shortcuts, as accelerators: a panic key can't take one of these.
-const APP_SHORTCUTS = ('T Shift+T N W Shift+W L R Shift+R F Shift+F G Shift+G H J D Shift+O Tab Shift+Tab PageDown PageUp ' +
+const APP_SHORTCUTS = ('T Shift+T N W Shift+W L R Shift+R F Shift+F G Shift+G H J D Shift+O Shift+B Tab Shift+Tab PageDown PageUp ' +
   '1 2 3 4 5 6 7 8 9 = - 0 , F5').split(' ').map(k => 'Control+' + k).concat(['Alt+Left', 'Alt+Right', 'F3', 'Shift+F3', 'F5', 'Shift+F5', 'F6', 'F11']);
 
 /** A panic key must not be typed by accident: it needs a modifier other than Shift alone, or be an F-key. */
@@ -133,6 +224,6 @@ function panicKeyOK(accel) {
 }
 
 module.exports = {
-  bare, complete, urlFor, toURL, site, allowedEntry, adActive,
+  bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
   csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, DNS_CHOICES, PANIC_CANDIDATES, APP_SHORTCUTS, panicKeyOK,
 };

@@ -13,15 +13,15 @@ npm start                      # runs the app from this folder
 npm start -- https://example.com   # opens these addresses instead of the last session
 ```
 
-`npm start` first copies `fill.js`, `login.js` and `adskip.js` from the folder above into `inject/`, so both
+`npm start` first copies `fill.js`, `login.js`, `adskip.js` and `subs.js` from the folder above into `inject/`, so both
 versions use the same scripts. Set `SFWB_USER_DATA=/some/folder` to keep settings, history and passwords somewhere
 other than the usual place (handy for trying things out).
 
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.3.3.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.3.3.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.4.0.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.4.0.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the VPN's helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
@@ -34,8 +34,9 @@ Windows SmartScreen warns about unsigned installers: click More info, then Run a
 ## Test
 
 ```sh
-npm test             # unit tests: address completion, ad blocker allow list, password CSV, the importer
+npm test             # unit tests: address completion, ad blocker allow list, password CSV, the importer, the bookmarks tree
 npm run test:app     # runs the app through Playwright and checks it end to end
+npm run test:subs    # "Keep subtitles opaque" end to end, offline (local pages; every other host name is refused)
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 
@@ -49,23 +50,27 @@ encrypts their cookies and passwords with a test key.
 | File | What it does |
 |---|---|
 | `main.js` | Windows, tabs, the hover toolbar, shortcuts, panic, downloads, storage, and the API of the browser's own pages |
-| `preload.js` | Runs in every frame: gives `sfwb://` pages their bridge, and gives websites `fill.js`, `login.js` and `adskip.js` |
+| `preload.js` | Runs in every frame: gives `sfwb://` pages their bridge, and gives websites `fill.js`, `login.js`, `adskip.js` and `subs.js` |
 | `adblock.js` | The ad blocker: Ghostery's engine with EasyList, EasyPrivacy, AdGuard Turkish and uBlock Origin's rules for YouTube |
 | `import.js` | Reads bookmarks, history, cookies and passwords from Chromium-based browsers and from Firefox and its forks |
-| `lib.js` | Address completion, the allow list check, password CSV, DNS choices, panic shortcut rules |
-| `pages/` | The toolbar, find bar, history, bookmarks, downloads, settings and import pages, served as `sfwb://…` |
+| `lib.js` | Address completion, the allow list check, password CSV, DNS choices, panic shortcut rules, the bookmarks tree |
+| `pages/` | The toolbar (with the bookmarks bar and the star), find bar, history, bookmark manager, downloads, settings and import pages, served as `sfwb://…` |
 
 Each window is a frameless `BaseWindow` holding one `WebContentsView` per tab, plus two more for the toolbar and the
 find bar, which are shown over the page. Only `sfwb://` pages can call the main process; websites can't open them.
 
 Data lives in the user data folder (`%APPDATA%\SFW Browser` on Windows, `~/.config/SFW Browser` on Linux):
 `settings.json`, `history.json`, `bookmarks.json`, `adblock-engine.bin`, and `passwords.bin`, which is encrypted with
-the system's key store (DPAPI on Windows, the keyring on Linux).
+the system's key store (DPAPI on Windows, the keyring on Linux). `bookmarks.json` is a tree whose root is the bookmarks
+bar (folders have `children`, order is the array order). The first start after an update from the old flat list puts
+bookmarks without a folder on the bar and turns folder paths such as `Chrome/Work` into nested folders, and keeps the
+old file as `bookmarks-v1.json`.
 
 ## Differences from the macOS version
 
 - Shortcuts use Ctrl, as in Chrome on Windows. There is no menu bar: right-click the tab bar for New Tab, Reopen Closed
-  Tab, History, Bookmarks, Downloads, Find on Page, import and export, and Settings.
+  Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, import and export, and Settings.
+  Double-click the empty tab bar to maximize the window, and again to restore it.
 - Opacity works on Windows; on Linux the window manager decides, and the slider may do nothing.
 - Chrome 127 and later lock cookies on Windows with app-bound encryption ("v20"), which only Chrome itself can read.
   The importer counts them and asks you to sign in again on those sites. Passwords are usually still readable.

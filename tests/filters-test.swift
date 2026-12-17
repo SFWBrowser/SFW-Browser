@@ -48,6 +48,8 @@ if args.isEmpty {
     let generic = o.blocks.last.flatMap { ($0["action"] as? [String: Any])?["selector"] as? String }
     check(generic == "#top-ad", "generic hide without the excepted selector: \(generic ?? "nil")")
     check(FilterConverter.urlFilter("||ads.example.com^") == "^[a-z][a-z0-9.+-]*:(//)?([^/]+\\.)?ads\\.example\\.com[/:?&=]", "domain anchor")
+    let ping = FilterConverter.convert("*$ping,third-party").blocks.first?["trigger"] as? [String: Any]
+    check(ping?["resource-type"] as? [String] == ["ping"], "$ping stays ping, not raw (raw would block all XHR)")
     check(compile(o.blocks + o.exceptions) == nil, "WebKit compiles the sample")
 } else {
     for path in args {

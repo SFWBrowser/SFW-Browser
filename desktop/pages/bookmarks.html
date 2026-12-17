@@ -1,0 +1,216 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Bookmarks</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style>
+  @font-face { font-family: "Bagel Fat One"; src: url(bagel-fat-one.woff2) format("woff2"); font-display: block; }
+  body { max-width: 1040px; }
+  .brand-head .mascot { margin-left: 0; height: 48px; }
+  #newFolder { margin-left: auto; }
+  .cols { display: grid; grid-template-columns: minmax(160px, 230px) 1fr; gap: 16px; align-items: start; }
+  #tree { position: sticky; top: 12px; display: flex; flex-direction: column; gap: 1px; padding: 6px; }
+  .tn, .item { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 0 8px; border-radius: 6px; box-sizing: border-box; cursor: default; }
+  .tn { padding-left: calc(8px + var(--d) * 14px); }
+  .tn:hover, .item:hover { background: var(--hover); }
+  .tn.sel { background: color-mix(in srgb, var(--accent) 22%, transparent); font-weight: 600; }
+  .tn:focus-visible, .item:focus-visible, .item a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+  .tn span, .item .n { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .item a { color: inherit; text-decoration: none; }
+  .item .h { max-width: 40%; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+  .item .acts { display: flex; gap: 2px; visibility: hidden; }
+  .item:hover .acts, .item:focus-within .acts { visibility: visible; }
+  .acts button { border: 0; background: none; color: inherit; border-radius: 5px; padding: 3px 7px; opacity: .8; }
+  .acts button:hover { background: var(--hover); opacity: 1; }
+  svg, .item img { width: 16px; height: 16px; flex: none; }
+  svg { fill: none; stroke: currentColor; stroke-width: 1.4; stroke-linecap: round; stroke-linejoin: round; opacity: .8; }
+  .drop { outline: 2px solid var(--accent); outline-offset: -2px; background: color-mix(in srgb, var(--accent) 14%, transparent); }
+  .before { box-shadow: inset 0 2px var(--accent); }
+  .after { box-shadow: inset 0 -2px var(--accent); }
+  .dragging { opacity: .4; }
+  .edit { display: grid; grid-template-columns: 1fr 1.4fr auto auto; gap: 6px; padding: 4px 8px; }
+  .edit input { min-width: 0; width: 100%; box-sizing: border-box; outline: none; }
+  .edit input:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+  #list { min-height: 200px; padding: 6px 6px 40px; }
+  #toast { position: fixed; bottom: 18px; left: 50%; transform: translateX(-50%); display: flex; gap: 12px; align-items: center; padding: 8px 10px 8px 14px;
+    border-radius: 8px; background: #2c2c2e; color: #fff; box-shadow: 0 6px 20px #0005; }
+  #toast button { border: 0; background: none; color: #6fd6b9; font-weight: 600; padding: 2px 6px; }
+</style></head>
+<body class="brand">
+<!-- sfwb://bookmarks: the bookmark manager. Folders on the left, the chosen folder's contents on the right. -->
+<header class="brand-head"><img class="mascot" src="chameleon.png" alt=""><h1>Bookmarks</h1><button id="newFolder">New Folder</button></header>
+<input type="search" id="q" placeholder="Search bookmarks" aria-label="Search bookmarks">
+<div class="cols">
+  <nav id="tree" class="glass" aria-label="Folders"></nav>
+  <div id="list" class="glass" role="list" aria-label="Bookmarks"></div>
+</div>
+<div id="toast" role="status" hidden><span id="toastText"></span><button id="undo">Undo</button></div>
+<script>
+const $ = id => document.getElementById(id);
+const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
+const ICON = { folder: '<path d="M1.5 4.2a1 1 0 0 1 1-1h3.3l1.5 1.5h6.2a1 1 0 0 1 1 1v6.6a1 1 0 0 1-1 1h-11a1 1 0 0 1-1-1z"/>',
+  globe: '<circle cx="8" cy="8" r="6"/><path d="M2 8h12M8 2c-2.2 2.3-2.2 9.7 0 12M8 2c2.2 2.3 2.2 9.7 0 12"/>' };
+const svg = n => `<svg viewBox="0 0 16 16" aria-hidden="true">${ICON[n]}</svg>`;
+let tree = { id: 'bar', children: [] }, info = new Map(), current = 'bar', editing = null;
+const name = f => f.id === 'bar' ? 'Bookmarks bar' : f.title;
+const pathOf = id => { const p = []; for (let f = info.get(id)?.parent; f; f = info.get(f.id)?.parent) p.unshift(name(f)); return p.join(' / '); };
+const host = u => { try { return new URL(u).hostname; } catch { return u; } };
+
+async function refresh() { tree = await call('bookmarks'); render(); }
+function render() {
+  if (editing) return;   // the edit's end renders
+  info = new Map([['bar', { node: tree, parent: null, index: -1 }]]);
+  const walk = f => f.children.forEach((node, index) => { info.set(node.id, { node, parent: f, index }); if (node.children) walk(node); });
+  walk(tree);
+  if (!info.has(current)) current = 'bar';
+  // The folder tree.
+  $('tree').innerHTML = '';
+  const branch = (f, d) => {
+    const t = document.createElement('div');
+    t.className = 'tn' + (f.id === current && !$('q').value ? ' sel' : '');
+    t.dataset.id = f.id;
+    t.tabIndex = 0;
+    t.draggable = f.id !== 'bar';
+    t.style.setProperty('--d', d);
+    t.innerHTML = svg('folder') + '<span></span>';
+    t.querySelector('span').textContent = name(f);
+    if (f.id === current) t.setAttribute('aria-current', 'true');
+    $('tree').appendChild(t);
+    for (const c of f.children) if (c.children) branch(c, d + 1);
+  };
+  branch(tree, 0);
+  // The chosen folder, or what the search finds anywhere.
+  const q = $('q').value.trim().toLowerCase();
+  const nodes = q ? [...info.values()].map(x => x.node).filter(n => n.id !== 'bar' && (n.title + ' ' + (n.url || '')).toLowerCase().includes(q))
+    : info.get(current).node.children;
+  $('list').innerHTML = '';
+  for (const n of nodes) $('list').appendChild(row(n, q));
+  if (!nodes.length) $('list').innerHTML = `<p class="empty">${q ? 'No bookmarks match.' : current === 'bar' ? 'No bookmarks yet. Press Ctrl+D on a page, or click the star in the address field.' : 'This folder is empty.'}</p>`;
+}
+function row(n, searching) {
+  const r = document.createElement('div');
+  r.className = 'item';
+  r.setAttribute('role', 'listitem');
+  r.dataset.id = n.id;
+  r.draggable = true;
+  r.innerHTML = (n.url ? (n.icon ? '<img alt="">' : svg('globe')) : svg('folder')) + (n.url ? '<a class="n"></a>' : '<span class="n" tabindex="0"></span>')
+    + '<span class="h"></span><span class="acts"><button class="ed">Edit</button><button class="del">Delete</button></span>';
+  const img = r.querySelector('img');
+  if (img) { img.src = n.icon; img.onerror = () => { img.outerHTML = svg('globe'); }; }
+  const t = r.querySelector('.n');
+  t.textContent = n.title;
+  if (n.url && /^https?:/i.test(n.url)) t.href = n.url;   // never a javascript: link on this privileged page
+  r.querySelector('.h').textContent = searching ? pathOf(n.id) : n.url ? host(n.url) : `${n.children.length} item${n.children.length === 1 ? '' : 's'}`;
+  r.title = n.url || '';
+  r.querySelector('.ed').onclick = () => startEdit(n.id);
+  r.querySelector('.del').onclick = () => remove(n.id);
+  return r;
+}
+function openFolder(id) { current = id; $('q').value = ''; render(); }
+$('tree').addEventListener('click', e => { const t = e.target.closest('.tn'); if (t) openFolder(t.dataset.id); });
+$('tree').addEventListener('keydown', e => { const t = e.target.closest('.tn'); if (t && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openFolder(t.dataset.id); } });
+$('list').addEventListener('click', e => { const f = e.target.closest('.item .n:not(a)'); if (f) openFolder(f.closest('.item').dataset.id); });
+$('list').addEventListener('dblclick', e => { const r = e.target.closest('.item'); if (r && !e.target.closest('button, a, input') && !info.get(r.dataset.id).node.url) openFolder(r.dataset.id); });
+$('list').addEventListener('keydown', e => {
+  const r = e.target.closest('.item');
+  if (!r || e.target.closest('input')) return;
+  if (e.key === 'Enter' && !e.target.closest('a, button')) openFolder(r.dataset.id);
+  if (e.key === 'Delete') remove(r.dataset.id);
+  if (e.key === 'F2') startEdit(r.dataset.id);
+});
+$('q').oninput = render;
+
+// Rename, edit the address.
+function startEdit(id) {
+  const n = info.get(id)?.node, r = $('list').querySelector(`[data-id="${CSS.escape(id)}"]`);
+  if (!n || !r) return;
+  editing = id;
+  const e = document.createElement('div');
+  e.className = 'edit';
+  e.dataset.id = id;
+  e.innerHTML = '<input type="text" class="t" aria-label="Name"><input type="text" class="u" aria-label="Address"><button class="save">Save</button><button class="cancel">Cancel</button>';
+  e.querySelector('.t').value = n.title;
+  if (n.url) e.querySelector('.u').value = n.url; else e.querySelector('.u').remove();
+  r.replaceWith(e);
+  e.querySelector('.t').focus();
+  e.querySelector('.t').select();
+  const done = async save => {
+    if (editing !== id) return;
+    if (save) {
+      const url = e.querySelector('.u')?.value.trim();
+      if (url !== undefined && !/^https?:\/\/\S+$/i.test(url)) { alert('The address must start with http:// or https://'); return; }
+      editing = null;
+      await call('bmUpdate', id, { title: e.querySelector('.t').value, ...(url !== undefined ? { url } : {}) });
+    }
+    editing = null;
+    await refresh();
+    $('list').querySelector(`[data-id="${CSS.escape(id)}"]`)?.focus();
+  };
+  e.querySelector('.save').onclick = () => done(true);
+  e.querySelector('.cancel').onclick = () => done(false);
+  e.addEventListener('keydown', k => { if (k.key === 'Enter') done(true); if (k.key === 'Escape') done(false); });
+}
+$('newFolder').onclick = async () => {
+  if ($('q').value) openFolder(current);
+  const id = await call('bmAdd', current, undefined, { title: 'New folder' });
+  await refresh();
+  startEdit(id);
+};
+
+// Delete, with undo (the button, or Ctrl+Z).
+let toastTimer;
+async function remove(id) {
+  const n = info.get(id)?.node;
+  if (!n || !await call('bmRemove', id)) return;
+  $('toastText').textContent = `Deleted "${n.title}"` + (n.children?.length ? ` and the ${n.children.length} items in it` : '');
+  $('toast').hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => { $('toast').hidden = true; }, 8000);
+}
+async function undo() { $('toast').hidden = true; await call('bmUndo'); }
+$('undo').onclick = undo;
+document.addEventListener('keydown', e => { if ((e.ctrlKey || e.metaKey) && e.key === 'z' && !e.target.closest('input')) undo(); });
+
+// Drag and drop: rows reorder (a line shows where), drop on a folder (a row or in the tree) to move into it.
+let dragId = null;
+document.addEventListener('dragstart', e => {
+  const r = e.target.closest?.('.item, .tn');
+  if (!r) return;
+  dragId = r.dataset.id;
+  const n = info.get(dragId).node;
+  if (n.url) { e.dataTransfer.setData('text/uri-list', n.url); e.dataTransfer.setData('text/plain', n.url); }
+  e.dataTransfer.effectAllowed = 'move';
+  r.classList.add('dragging');
+});
+function target(e) {
+  const t = e.target.closest?.('.tn, .item');
+  const ok = id => dragId !== id && !(info.get(dragId)?.node.children && isInside(id, dragId));
+  if (t?.classList.contains('tn')) return ok(t.dataset.id) ? { el: t, parent: t.dataset.id, cls: 'drop' } : null;
+  const searching = !!$('q').value;
+  if (!t) return e.target.closest?.('#list') && !searching ? { parent: current } : null;
+  const n = info.get(t.dataset.id), r = t.getBoundingClientRect(), pos = (e.clientY - r.top) / r.height;
+  if (n.node.children && (searching || (pos > .25 && pos < .75))) return ok(n.node.id) ? { el: t, parent: n.node.id, cls: 'drop' } : null;
+  if (searching) return null;
+  return { el: t, parent: n.parent.id, index: n.index + (pos >= .5), cls: pos >= .5 ? 'after' : 'before' };
+}
+const isInside = (id, folderId) => { for (let x = info.get(id); x; x = x.parent && info.get(x.parent.id)) if (x.node.id === folderId) return true; return false; };
+function mark(t) {
+  for (const x of document.querySelectorAll('.drop, .before, .after')) x.classList.remove('drop', 'before', 'after');
+  t?.el?.classList.add(t.cls);
+}
+document.addEventListener('dragover', e => {
+  if (dragId === null) return;
+  const t = target(e);
+  mark(t);
+  if (t) { e.preventDefault(); e.dataTransfer.dropEffect = 'move'; }
+});
+document.addEventListener('drop', async e => {
+  const t = dragId !== null && target(e);
+  mark(null);
+  if (!t) return;
+  e.preventDefault();
+  await call('bmMove', dragId, t.parent, t.index);
+});
+document.addEventListener('dragend', () => { dragId = null; mark(null); for (const x of document.querySelectorAll('.dragging')) x.classList.remove('dragging'); });
+
+sfwb.on('bookmarks', t => { tree = t; render(); });
+refresh();
+</script>
+</body></html>
