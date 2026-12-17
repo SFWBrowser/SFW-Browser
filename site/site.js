@@ -12,7 +12,7 @@ document.body.insertAdjacentHTML('beforeend', `
       <label for="rp-email" data-tr="E-posta (isteğe bağlı)">Email (optional)</label>
       <input id="rp-email" type="email" maxlength="254" autocomplete="email" aria-describedby="rp-email-hint">
       <p class="hint" id="rp-email-hint" data-tr="Yalnızca size yanıt vermek için. Hiçbir yerde yayımlanmaz.">Only used to reply to you. Never published.</p>
-      <label class="check"><input type="checkbox" id="rp-page" checked> <span data-tr="Bu sayfanın adresini ekle">Include this page address</span></label>
+      <label class="check"><input type="checkbox" id="rp-page"> <span data-tr="Bu sayfanın adresi eklensin">Include this page address</span></label>
       <div class="hp" aria-hidden="true"><label>Website <input id="rp-website" tabindex="-1" autocomplete="off"></label></div>
       <div class="cta"><button class="btn primary" type="submit" data-tr="Gönder">Send</button><button class="btn" type="button" data-close data-tr="Vazgeç">Cancel</button></div>
     </div>
@@ -21,22 +21,31 @@ document.body.insertAdjacentHTML('beforeend', `
       <div class="cta"><button class="btn primary" type="button" data-close data-tr="Tamam">Okay</button><a class="btn rp-gh" target="_blank" rel="noopener" data-tr="GitHub'a da bildir">Report on GitHub too</a></div>
     </div>
     <div data-view="failed" hidden>
-      <p class="rp-msg" tabindex="-1"><span class="rp-why" data-why="mail" data-tr="Bildirim e-postayla gönderilemedi.">The report couldn't be sent by mail.</span><span class="rp-why" data-why="rate" data-tr="Bu ağdan son bir saatte çok fazla bildirim geldi.">Too many reports came from this network in the last hour.</span> <span data-tr="GitHub'da bildirebilirsiniz; metniniz hazır.">You can report it on GitHub instead; your text is filled in.</span></p>
+      <p class="rp-msg" tabindex="-1"><span class="rp-why" data-why="reach" data-tr="Bildirim hizmetine ulaşılamadı.">Couldn't reach the report service.</span><span class="rp-why" data-why="mail" data-tr="Bildirim e-postayla gönderilemedi.">The report couldn't be sent by mail.</span><span class="rp-why" data-why="rate" data-tr="Bu ağdan son bir saatte çok fazla bildirim geldi.">Too many reports came from this network in the last hour.</span><span class="rp-why" data-why="busy" data-tr="Bildirim hizmeti bugün çok yoğun.">The report service is too busy today.</span> <span data-tr="GitHub'da bildirebilirsiniz; metniniz hazır.">You can report it on GitHub instead; your text is filled in.</span></p>
       <div class="cta"><a class="btn primary rp-gh" target="_blank" rel="noopener" data-tr="GitHub'da bildir">Report on GitHub</a><button class="btn" type="button" data-close data-tr="Kapat">Close</button></div>
     </div>
   </form>
 </dialog>`);
+
+// Storage can be blocked (privacy settings, sandboxed frames): then reading gives null and saving does nothing.
+const load = (area, k) => { try { return window[area].getItem(k); } catch { return null; } };
+const save = (area, k, v) => { try { window[area].setItem(k, v); } catch {} };
 
 // Language: English by default, Turkish for Turkish browsers or when picked. Text lives in data-tr / data-tr-html.
 const els = [...document.querySelectorAll('[data-tr],[data-tr-html]')];
 for (const e of els) e.dataset.en = e.innerHTML;
 const arias = [...document.querySelectorAll('[data-tr-aria]')];
 for (const e of arias) e.dataset.enAria = e.ariaLabel;
+const desc = document.querySelector('meta[data-tr-content]');
+if (desc) desc.dataset.en = desc.content;
 function setLang(l) {
   for (const e of els) e.innerHTML = l === 'tr' ? (e.dataset.trHtml ?? e.dataset.tr) : e.dataset.en;
+  if (desc) desc.content = l === 'tr' ? desc.dataset.trContent : desc.dataset.en;
   document.documentElement.lang = l;
-  document.getElementById('lang').textContent = l === 'tr' ? 'EN' : 'TR';
-  localStorage.lang = l;
+  const btn = document.getElementById('lang');
+  btn.textContent = l === 'tr' ? 'EN' : 'TR';
+  btn.ariaLabel = l === 'tr' ? 'EN, İngilizceye geç' : 'TR, switch to Turkish';   // the name starts with the visible text
+  save('localStorage', 'lang', l);
   for (const e of arias) e.ariaLabel = l === 'tr' ? e.dataset.trAria : e.dataset.enAria;
   showOS();
   showStats();
@@ -45,7 +54,8 @@ document.getElementById('lang').onclick = () => setLang(document.documentElement
 
 // The visitor's system, for the hero button and the highlighted card. Each page has only some of these, so lookups are guarded.
 const ua = navigator.userAgent;
-const OS = /Windows/.test(ua) ? 'win' : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) ? 'mac' : /Linux|X11/.test(ua) && !/Android/.test(ua) ? 'linux' : null;
+// iPadOS reports a Mac user agent; its touch points give it away.
+const OS = /Windows/.test(ua) ? 'win' : /Mac OS X|Macintosh/.test(ua) && !/iPhone|iPad/.test(ua) && navigator.maxTouchPoints < 2 ? 'mac' : /Linux|X11/.test(ua) && !/Android/.test(ua) ? 'linux' : null;
 const NAMES = { mac: 'macOS', win: 'Windows', linux: 'Linux' };
 function showOS() {
   const n = document.querySelector('.os-name');
@@ -54,12 +64,21 @@ function showOS() {
 if (OS) document.querySelector(`.os[data-os="${OS}"]`)?.classList.add('mine');
 
 // Download links come from the newest GitHub release; until it answers (or if it can't), they open the release page.
+// The version comes from the same answer; until then, or without it, from version.json (kept by hand), else it stays hidden.
 // Only pages that show a version or a download link ask.
 const PICK = { mac: a => /macos.*\.zip$/i.test(a.name), win: a => /\.exe$/i.test(a.name), linux: a => /\.appimage$/i.test(a.name) };
-if (document.querySelector('.ver, .os, #hero-dl')) fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
+let released = false;
+function showVer(v) {
+  for (const w of document.querySelectorAll('[data-ver]')) { w.querySelector('.ver').textContent = v; w.hidden = false; }
+}
+if (document.querySelector('[data-ver]')) fetch('version.json').then(r => r.ok ? r.json() : Promise.reject(r.status))
+  .then(d => { if (!released && typeof d.version === 'string') showVer('v' + d.version); })
+  .catch(() => {});
+if (document.querySelector('[data-ver], .os, #hero-dl')) fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
   .then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(rel => {
-    for (const v of document.querySelectorAll('.ver')) v.textContent = rel.tag_name;
+    released = true;
+    showVer(rel.tag_name);
     for (const [os, ok] of Object.entries(PICK)) {
       const a = rel.assets.find(ok);
       if (!a) continue;
@@ -91,7 +110,7 @@ function showStats(animate) {
   for (const s of document.querySelectorAll('.stats')) s.hidden = !s.querySelector('[data-stat-item]:not([hidden])');
 }
 const quiet = navigator.doNotTrack === '1' || navigator.globalPrivacyControl === true;
-const ask = !sessionStorage.sfwbVisit && !quiet ? fetch('/api/hit', { method: 'POST' }).then(r => (r.ok && (sessionStorage.sfwbVisit = 1), r))
+const ask = !load('sessionStorage', 'sfwbVisit') && !quiet ? fetch('/api/hit', { method: 'POST' }).then(r => (r.ok && save('sessionStorage', 'sfwbVisit', 1), r))
   : document.querySelector('[data-stat]') ? fetch('/api/stats') : null;
 ask?.then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(d => { Object.assign(counts, { downloads: d.downloads, visitors: d.visitors }, d.platforms); showStats(true); })
@@ -127,8 +146,8 @@ for (const a of document.querySelectorAll('[data-report]')) {
 }
 dlg.addEventListener('click', e => { if (e.target === dlg || e.target.closest('[data-close]')) dlg.close(); });
 dlg.addEventListener('close', () => {
-  if (!dlg.querySelector('[data-view="form"]').hidden) return opener?.focus();
-  form.reset();   // a finished report starts fresh next time
+  // only a sent report starts fresh next time: after a failure (or a cancel) the text is still there to retry
+  if (!dlg.querySelector('[data-view="sent"]').hidden) form.reset();
   opener?.focus();
 });
 form.addEventListener('submit', async e => {
@@ -147,8 +166,9 @@ form.addEventListener('submit', async e => {
     error = d.ok ? null : d.error || 'network';
   } catch {}
   send.disabled = false; send.ariaBusy = null;
-  for (const w of dlg.querySelectorAll('.rp-why')) w.hidden = w.dataset.why !== (error === 'rate-limited' ? 'rate' : 'mail');
+  const why = { 'rate-limited': 'rate', busy: 'busy', 'mail-failed': 'mail', 'mail-not-configured': 'mail', unavailable: 'mail' }[error] || 'reach';
+  for (const w of dlg.querySelectorAll('.rp-why')) w.hidden = w.dataset.why !== why;
   view(error ? 'failed' : 'sent');
 });
 
-setLang(localStorage.lang || (navigator.language.startsWith('tr') ? 'tr' : 'en'));
+setLang(load('localStorage', 'lang') || (navigator.language.startsWith('tr') ? 'tr' : 'en'));

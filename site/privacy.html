@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Privacy · SafeForWork Browser</title>
-<meta name="description" content="The browser's traffic goes through Cloudflare WARP or Tor before the first page loads. Secure DNS, WebRTC protection, passwords in the system key store.">
+<title data-tr="Gizlilik · SafeForWork Browser">Privacy · SafeForWork Browser</title>
+<meta name="description" content="The browser's traffic goes through Cloudflare WARP or Tor before the first page loads. Secure DNS, WebRTC protection, passwords in the system key store." data-tr-content="VPN açıkken tarayıcının trafiği ilk sayfa açılmadan önce Cloudflare WARP ya da Tor'dan geçer. Güvenli DNS, WebRTC koruması, sistemin anahtar deposunda şifreler.">
 <link rel="canonical" href="https://sfwbrowser.vercel.app/privacy.html">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://sfwbrowser.vercel.app/privacy.html">
@@ -30,15 +30,15 @@
     <a href="privacy.html" aria-current="page" data-tr="Gizlilik">Privacy</a>
     <a href="download.html" data-tr="İndir">Download</a>
     <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
-    <button id="lang" class="chip" aria-label="Language">TR</button>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
   </nav>
 </header>
 
 <main>
 <section id="privacy" class="band">
   <p class="eyebrow" data-tr="Gizlilik">Privacy</p>
-  <h1 data-tr-html="Ağın <span class=&quot;grad&quot;>hangi siteye girdiğini görmez</span>">Your network <span class="grad">can't see where you go</span></h1>
-  <p class="sub" data-tr="Tarayıcının trafiği, sayfa açılmadan önce tünele girer. Tünel kurulamazsa sayfalar bekler; tarayıcı etrafından dolaşmaz.">The browser's traffic enters the tunnel before the first page loads. If the tunnel isn't up, pages wait instead of going around it.</p>
+  <h1 data-tr-html="Ağınız <span class=&quot;grad&quot;>hangi sitelere girdiğinizi göremez</span>">Your network <span class="grad">can't see where you go</span></h1>
+  <p class="sub" data-tr="VPN açıkken tarayıcının trafiği, ilk sayfa açılmadan önce tünele girer. Tünel bağlanırken ya da yeniden bağlanırken sayfalar onu bekler, etrafından dolaşmaz. VPN'i kalkan panelinden kapatırsanız sayfalar doğrudan açılır.">With the VPN on, the browser's traffic enters the tunnel before the first page loads. While the tunnel is connecting or reconnecting, pages wait for it instead of going around it. Turn the VPN off in the shield panel and pages go direct.</p>
   <div class="flow">
     <div class="node"><b>SFWB</b><span data-tr="sadece tarayıcı">browser only</span></div>
     <i class="wire"></i>
@@ -47,10 +47,18 @@
     <div class="node"><b data-tr="Site">Site</b><span data-tr="Cloudflare adresini görür">sees a Cloudflare address</span></div>
   </div>
   <ul class="facts">
-    <li><b data-tr="Güvenli DNS">Secure DNS</b> <span data-tr="DNS over HTTPS (varsayılan AdGuard DNS); ağın DNS'i ve DNS tabanlı engeller devreye girmez.">DNS over HTTPS (AdGuard DNS by default); the network's DNS and DNS-based blocks don't apply.</span></li>
-    <li><b data-tr="Engelli port">Blocked port</b> <span data-tr="Ağ WARP'ın portunu engellerse diğer port ve adresler denenir; kopan tünel kendiliğinden yeniden bağlanır.">If a network blocks WARP's port, the next port and address are tried; a dropped tunnel reconnects by itself.</span></li>
-    <li><b>WebRTC</b> <span data-tr="VPN açıkken siteler gerçek adresini WebRTC ile de göremez.">With the VPN on, sites can't read your real address through WebRTC either.</span></li>
+    <li><b data-tr="Güvenli DNS">Secure DNS</b> <span data-tr="DNS over HTTPS (varsayılan AdGuard DNS); ağınızın DNS'i ve DNS tabanlı engeller devreye girmez.">DNS over HTTPS (AdGuard DNS by default); the network's DNS and DNS-based blocks don't apply.</span></li>
+    <li><b data-tr="Engellenen port">Blocked port</b> <span data-tr="Ağ WARP'ın portunu engellerse diğer port ve adresler denenir; kopan tünel kendiliğinden yeniden bağlanır.">If a network blocks WARP's port, the next port and address are tried; a dropped tunnel reconnects by itself.</span></li>
+    <li><b>WebRTC</b> <span data-tr="VPN açıkken WebRTC tünelin etrafından dolaşamaz: Windows ve Linux'ta UDP trafiği tünelin dışına çıkmaz, macOS'ta sayfalara STUN ve TURN sunucusu verilmez. Böylece siteler gerçek genel IP adresinizi WebRTC ile de öğrenemez. VPN açılmadan önce yüklenen sayfalar için sayfayı yenileyin.">With the VPN on, WebRTC can't go around the tunnel: on Windows and Linux its UDP stays inside it, on macOS pages get no STUN or TURN servers. So sites can't learn your real public IP address through WebRTC either. Reload pages that were open before the VPN came on.</span></li>
     <li><b data-tr="Şifreler">Passwords</b> <span data-tr="Sistemin anahtar deposunda (Keychain, DPAPI, Linux keyring) saklanır.">Kept in the system's key store (Keychain, DPAPI, the Linux keyring).</span></li>
+  </ul>
+
+  <h2 class="sec" data-tr="Bu web sitesi">This website</h2>
+  <ul class="facts">
+    <li><b data-tr="Ziyaretler">Visits</b> <span data-tr="IP adresinizin, her gün değişen rastgele bir tuzla alınmış özetiyle sayılır. Çerez yok, IP adresi saklanmaz; özetler 48 saat içinde silinir. Do Not Track ya da Global Privacy Control açıksa hiçbir şey sayılmaz.">Counted with a hash of your IP address and a random salt that changes every day. No cookies, no IP address stored; the hashes expire within 48 hours. With Do Not Track or Global Privacy Control on, nothing is counted.</span></li>
+    <li><b data-tr="İndirmeler">Downloads</b> <span data-tr="Sayılar GitHub'ın sürüm istatistiklerinden okunur.">The counts are read from GitHub's release statistics.</span></li>
+    <li><b data-tr="Sorun bildirimleri">Problem reports</b> <span data-tr="Yazdığınız mesaj, verirseniz e-posta adresiniz, işaretlerseniz sayfa adresi, uygulama sürümü, işletim sisteminiz ve tarayıcınızın kullanıcı aracısı (user agent) Resend üzerinden e-postayla gönderilir.">Your message, your email if you give one, the page address if you tick the box, the app version, your operating system and your browser's user agent are sent by email through Resend.</span></li>
+    <li><b data-tr="Barındırma">Hosting</b> <span data-tr="Site Vercel'de çalışır; Vercel standart istek kayıtlarını tutar.">The site runs on Vercel, which keeps standard request logs.</span></li>
   </ul>
 </section>
 </main>
