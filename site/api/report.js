@@ -68,8 +68,11 @@ module.exports = async (req, res) => {
   try {
     let m = await mail(to, r, req.headers['user-agent']);
     // Resend without a verified domain only delivers to the account's own address: try that one once.
-    if ((m.status === 403 || m.status === 422) && fallback && fallback !== to) m = await mail(fallback, r, req.headers['user-agent']);
-    if (!m.ok) return reply(502, { ok: false, error: 'mail-failed' });
+    if ((m.status === 400 || m.status === 403 || m.status === 422) && fallback && fallback !== to) m = await mail(fallback, r, req.headers['user-agent']);
+    if (!m.ok) {
+      console.error('report mail failed', m.status, (await m.text().catch(() => '')).slice(0, 300));   // Resend's reason, no secrets
+      return reply(502, { ok: false, error: 'mail-failed' });
+    }
   } catch {
     return reply(502, { ok: false, error: 'mail-failed' });
   }
