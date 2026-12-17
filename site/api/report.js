@@ -1,12 +1,11 @@
 // POST /api/report: a problem report from the site or the apps, sent as an email through Resend.
 // Body (JSON): { message (10..5000 chars), email?, source: "site" | "app", version?, os?, page?, website (honeypot, must be empty) }
 // Answers { ok: true } or { ok: false, error } with one of the fixed error codes below; nothing from the request is echoed.
+// No CORS: the site posts from its own origin and the apps from native code, so other sites' pages can't send through it.
 // Env: RESEND_API_KEY, REPORT_TO, REPORT_TO_FALLBACK (tried once if Resend refuses REPORT_TO), REPORT_FROM (optional).
 const { redis, visitorHash, readJSON, send } = require('./_lib');
 
-const CORS = { 'Access-Control-Allow-Origin': '*', 'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type', 'Access-Control-Max-Age': '86400', 'Cache-Control': 'no-store' };
-const MAX_BYTES = 32 * 1024, PER_HOUR = 5;
+const MAX_BYTES = 32 * 1024, PER_HOUR = 5, PER_DAY_ALL = 50;
 const EMAIL = /^[^\s@<>()",;:\\]+@[^\s@<>()",;:\\]+\.[^\s@<>()",;:\\]{2,}$/;
 const oneLine = s => s.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, ' ').trim();
 
@@ -25,11 +24,12 @@ function validate(b) {
   return { message, email, source, version, os, page };
 }
 
-async function mail(to, r, ua) {
+/** One send; { ok, status, why } where why is Resend's reason (no secrets in it). */
+async function mail(to, r, ua, withReplyTo) {
   const text = [`Source: ${r.source}`, `Version: ${r.version || '-'}`, `OS: ${r.os || '-'}`, `Page: ${r.page || '-'}`,
     `Reply to: ${r.email || '-'}`, `User agent: ${oneLine(String(ua || '-')).slice(0, 300)}`, `Received: ${new Date().toISOString()}`,
     '', r.message].join('\n');
-  return fetch('https://api.resend.com/emails', {
+  const m = await fetch('https://api.resend.com/emails', {
     method: 'POST',
     headers: { Authorization: `Bearer ${process.env.RESEND_API_KEY}`, 'Content-Type': 'application/json' },
     body: JSON.stringify({
@@ -37,15 +37,17 @@ async function mail(to, r, ua) {
       to: [to],
       subject: '[SFWB report] ' + oneLine(r.message).slice(0, 60),
       text,
-      ...(r.email && { reply_to: r.email }),
+      ...(withReplyTo && r.email && { reply_to: r.email }),
     }),
   });
+  return { ok: m.ok, status: m.status, why: m.ok ? '' : (await m.text().catch(() => '')).slice(0, 300) };
 }
 
 module.exports = async (req, res) => {
-  if (req.method === 'OPTIONS') { res.statusCode = 204; for (const [k, v] of Object.entries(CORS)) res.setHeader(k, v); return res.end(); }
-  const reply = (status, body) => send(res, status, body, CORS);
-  if (req.method !== 'POST') return reply(405, { ok: false, error: 'method-not-allowed' });
+  const reply = (status, body) => send(res, status, body, { 'Cache-Control': 'no-store' });
+  if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method-not-allowed' }, { Allow: 'POST', 'Cache-Control': 'no-store' });
+  // Only JSON: a form or text/plain post (which a browser sends cross-site without asking) is refused before anything else.
+  if (String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase() !== 'application/json') return reply(415, { ok: false, error: 'unsupported-media-type' });
 
   const body = readJSON(req, MAX_BYTES);
   if (body === 'too-big') return reply(413, { ok: false, error: 'too-big' });
@@ -58,19 +60,26 @@ module.exports = async (req, res) => {
   if (!process.env.RESEND_API_KEY || !to) return reply(503, { ok: false, error: 'mail-not-configured' });
 
   try {
-    const key = `rl:${await visitorHash(req, false)}`;
+    const key = `rl:${await visitorHash(req)}`;
     const [, n] = await redis(['SET', key, '0', 'EX', '3600', 'NX'], ['INCR', key]);
     if (n > PER_HOUR) return reply(429, { ok: false, error: 'rate-limited' });
+    // and a cap for everyone together, so a flood from many addresses can't run up the mail quota
+    const all = `rl:all:${new Date().toISOString().slice(0, 10)}`;
+    const [total] = await redis(['INCR', all], ['EXPIRE', all, '172800']);
+    if (total > PER_DAY_ALL) return reply(429, { ok: false, error: 'busy' });
   } catch {
     return reply(503, { ok: false, error: 'unavailable' });   // no rate limit without Redis, so no mail either
   }
 
   try {
-    let m = await mail(to, r, req.headers['user-agent']);
+    const ua = req.headers['user-agent'];
+    let withReplyTo = true, m = await mail(to, r, ua, withReplyTo);
+    // Resend refused the reporter's address as reply_to: send without it once (the address is in the body too).
+    if (r.email && (m.status === 400 || m.status === 422) && /reply_?to/i.test(m.why)) m = await mail(to, r, ua, withReplyTo = false);
     // Resend without a verified domain only delivers to the account's own address: try that one once.
-    if ((m.status === 400 || m.status === 403 || m.status === 422) && fallback && fallback !== to) m = await mail(fallback, r, req.headers['user-agent']);
+    if ((m.status === 400 || m.status === 403 || m.status === 422) && fallback && fallback !== to) m = await mail(fallback, r, ua, withReplyTo);
     if (!m.ok) {
-      console.error('report mail failed', m.status, (await m.text().catch(() => '')).slice(0, 300));   // Resend's reason, no secrets
+      console.error('report mail failed', m.status, m.why);   // Resend's reason, no secrets
       return reply(502, { ok: false, error: 'mail-failed' });
     }
   } catch {

@@ -6,7 +6,7 @@ const path = require('node:path');
 
 const REDIS = 'http://fake-redis.test';
 
-/** Replaces fetch for Upstash, GitHub and Resend. Returns the fake state: db, mails, resend mode ('ok' | 'refuse-first' | 'down'), releases. */
+/** Replaces fetch for Upstash, GitHub and Resend. Returns the fake state: db, mails, resend mode ('ok' | 'refuse-first' | 'no-reply-to' | 'down'), releases. */
 function fakes() {
   const realFetch = globalThis.fetch;
   const state = { db: new Map(), mails: [], resend: 'ok', github: 'ok', githubCalls: 0,
@@ -34,12 +34,13 @@ function fakes() {
       return json(200, JSON.parse(opt.body).map(c => ({ result: run(c) })));
     }
     if (url.startsWith('https://api.github.com/')) {
-      state.githubCalls++;
+      state.githubCalls++; state.githubAuth = opt.headers?.Authorization;
       return state.github === 'ok' ? json(200, state.releases) : json(403, { message: 'rate limit' });
     }
     if (url === 'https://api.resend.com/emails') {
       const m = JSON.parse(opt.body);
       if (state.resend === 'down') return json(500, { message: 'down' });
+      if (state.resend === 'no-reply-to' && m.reply_to) return json(422, { statusCode: 422, name: 'validation_error', message: 'Invalid `reply_to` field.' });
       if (state.resend === 'refuse-first' && m.to[0] !== process.env.REPORT_TO_FALLBACK) return json(403, { message: 'testing emails only' });
       state.mails.push(m);
       return json(200, { id: 'x' });
@@ -54,7 +55,7 @@ function fakes() {
 async function call(handler, { method = 'POST', body, headers = {} } = {}) {
   const res = { statusCode: 200, headers: {}, setHeader(k, v) { this.headers[k.toLowerCase()] = v; }, end(b) { this.body = b ? JSON.parse(b) : undefined; } };
   const raw = typeof body === 'string' ? body : JSON.stringify(body);
-  const req = { method, headers: { 'x-forwarded-for': '203.0.113.7', 'user-agent': 'UA', 'content-length': String(raw?.length || 0), ...headers },
+  const req = { method, headers: { 'x-forwarded-for': '203.0.113.7', 'user-agent': 'UA', 'content-type': 'application/json', 'content-length': String(raw?.length || 0), ...headers },
     socket: { remoteAddress: '127.0.0.1' }, body };
   await handler(req, res);
   return res;
@@ -65,32 +66,53 @@ if (require.main === module) (async () => {
   const api = name => require(path.join(__dirname, '..', 'site', 'api', name));
   const hit = api('hit.js'), stats = api('stats.js'), report = api('report.js');
 
-  // visits and unique visitors
+  // visits and unique visitors: one visit per address per 30 minutes, visitors by address only
   let r = await call(hit);
   assert.deepEqual(r.body, { ok: true, counted: true, visitors: 1, visits: 1, downloads: 5160, platforms: { mac: 1200, win: 3400, linux: 560 } });
+  assert.equal(state.githubAuth, undefined, 'no GitHub token, no Authorization');
   r = await call(hit);
-  assert.equal(r.body.visitors, 1); assert.equal(r.body.visits, 2);
+  assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [false, 1, 1], 'repeat within 30 minutes not counted');
   r = await call(hit, { headers: { 'user-agent': 'Other' } });
-  assert.equal(r.body.visitors, 2);
+  assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [false, 1, 1], 'another user agent is the same visitor');
+  const gates = [...state.db.keys()].filter(k => k.startsWith('hit:'));
+  assert.equal(gates.length, 1);
+  state.db.delete(gates[0]);   // the 30 minutes are up
+  r = await call(hit, { headers: { 'user-agent': 'Other' } });
+  assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [true, 1, 2]);
   r = await call(hit, { headers: { 'x-forwarded-for': '198.51.100.1, 10.0.0.1' } });
-  assert.equal(r.body.visitors, 3); assert.equal(r.body.visits, 4);
-  r = await call(hit, { headers: { dnt: '1' } });
-  assert.equal(r.body.counted, false); assert.equal(r.body.visits, 4);
+  assert.equal(r.body.visitors, 2); assert.equal(r.body.visits, 3);
+  r = await call(hit, { headers: { dnt: '1', 'x-forwarded-for': '192.0.2.200' } });
+  assert.equal(r.body.counted, false); assert.equal(r.body.visits, 3);
   r = await call(hit, { headers: { 'sec-gpc': '1' } });
   assert.equal(r.body.counted, false);
   assert.equal((await call(hit, { method: 'GET' })).statusCode, 405);
-  for (const [k, v] of state.db) assert.ok(!String([...(v instanceof Set ? v : [v])]).includes('203.0.113.7'), 'no IP stored in ' + k);
+  for (const [k, v] of state.db) assert.ok(!(k + String([...(v instanceof Set ? v : [v])])).includes('203.0.113.7'), 'no IP stored in ' + k);
+
+  // the pepper: same salt and address, a different hash, so the Redis contents alone can't be used to test guesses
+  const { visitorHash } = api('_lib.js');
+  const req = { headers: { 'x-forwarded-for': '203.0.113.7' } };
+  const plain = await visitorHash(req);
+  process.env.HASH_PEPPER = 'pepper';
+  const peppered = await visitorHash(req);
+  assert.notEqual(plain, peppered);
+  assert.equal(await visitorHash({ headers: { 'x-forwarded-for': '203.0.113.7', 'user-agent': 'Else' } }), peppered, 'user agent not part of the hash');
+  delete process.env.HASH_PEPPER;
 
   // stats: cached GitHub answer, Cache-Control, fallbacks
   assert.equal(state.githubCalls, 1, 'GitHub asked once, then cached');
   r = await call(stats, { method: 'GET' });
   assert.equal(r.headers['cache-control'], 'public, s-maxage=300');
-  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads], [3, 4, 5160]);
-  const cached = JSON.parse(state.db.get('downloads')); cached.t -= 11 * 60e3; state.db.set('downloads', JSON.stringify(cached));
-  state.github = 'limited';
+  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads], [2, 3, 5160]);
+  const age = () => { const c = JSON.parse(state.db.get('downloads')); c.t -= 11 * 60e3; state.db.set('downloads', JSON.stringify(c)); };
+  age();
+  state.github = 'limited'; process.env.GITHUB_TOKEN = 'gh_test';
   r = await call(stats, { method: 'GET' });
   assert.equal(r.body.downloads, 5160, 'stale count kept when GitHub refuses');
-  assert.equal(state.githubCalls, 2);
+  assert.equal(state.githubCalls, 2); assert.equal(state.githubAuth, 'Bearer gh_test');
+  r = await call(stats, { method: 'GET' });
+  assert.equal(r.body.downloads, 5160);
+  assert.equal(state.githubCalls, 2, 'after a failure GitHub is left alone for 10 minutes');
+  delete process.env.GITHUB_TOKEN;
   state.redisDown = true;
   r = await call(stats, { method: 'GET' });
   assert.deepEqual([r.body.visitors, r.body.downloads], [null, null]);
@@ -114,8 +136,11 @@ if (require.main === module) (async () => {
   await bad({ ...good, message: 'y'.repeat(40000) }, 'too-big', 413);
   assert.equal((await call(report, { method: 'GET' })).statusCode, 405);
   r = await call(report, { method: 'OPTIONS' });
-  assert.equal(r.statusCode, 204); assert.equal(r.headers['access-control-allow-origin'], '*');
-  assert.equal(r.headers['access-control-allow-credentials'], undefined);
+  assert.equal(r.statusCode, 405, 'no CORS preflight'); assert.equal(r.headers['access-control-allow-origin'], undefined);
+  for (const type of [undefined, 'text/plain', 'application/x-www-form-urlencoded', 'multipart/form-data; boundary=x', 'application/jsonx']) {
+    r = await call(report, { body: good, headers: { 'content-type': type } });
+    assert.deepEqual([r.statusCode, r.body], [415, { ok: false, error: 'unsupported-media-type' }], String(type));
+  }
   assert.equal(state.mails.length, 0);
 
   // honeypot: looks sent, nothing is sent
@@ -125,7 +150,7 @@ if (require.main === module) (async () => {
   // a real send
   r = await call(report, { body: { ...good, message: '  <b>Panic</b> key\r\ndoes nothing on Linux, with a long enough line to be cut in the subject  ' } });
   assert.deepEqual([r.statusCode, r.body], [200, { ok: true }]);
-  assert.equal(r.headers['access-control-allow-origin'], '*');
+  assert.equal(r.headers['access-control-allow-origin'], undefined);
   let m = state.mails.at(-1);
   assert.deepEqual(m.to, ['to@example.test']);
   assert.equal(m.from, 'SFW Browser <onboarding@resend.dev>');
@@ -140,6 +165,12 @@ if (require.main === module) (async () => {
   assert.deepEqual(r.body, { ok: true });
   m = state.mails.at(-1);
   assert.deepEqual(m.to, ['fallback@example.test']); assert.equal(m.reply_to, undefined);
+  // Resend refuses the reply_to address: sent once more without it, the address still in the text
+  state.resend = 'no-reply-to';
+  r = await call(report, { body: good, headers: { 'x-forwarded-for': '198.51.100.9', 'content-type': 'application/json; charset=utf-8' } });
+  assert.deepEqual(r.body, { ok: true });
+  m = state.mails.at(-1);
+  assert.deepEqual(m.to, ['to@example.test']); assert.equal(m.reply_to, undefined); assert.ok(m.text.includes('Reply to: me@example.org'));
   state.resend = 'down';
   r = await call(report, { body: good, headers: { 'x-forwarded-for': '198.51.100.9' } });
   assert.deepEqual([r.statusCode, r.body], [502, { ok: false, error: 'mail-failed' }]);
@@ -150,6 +181,16 @@ if (require.main === module) (async () => {
   r = await call(report, { body: good });
   assert.deepEqual([r.statusCode, r.body], [429, { ok: false, error: 'rate-limited' }]);
   assert.equal((await call(report, { body: good, headers: { 'x-forwarded-for': '192.0.2.44' } })).statusCode, 200, 'other addresses unaffected');
+
+  // and 50 a day from everyone together
+  const today = `rl:all:${new Date().toISOString().slice(0, 10)}`;
+  assert.ok(Number(state.db.get(today)) > 0 && Number(state.db.get(today)) < 50);
+  state.db.set(today, 49);
+  assert.equal((await call(report, { body: good, headers: { 'x-forwarded-for': '192.0.2.45' } })).statusCode, 200, 'the 50th goes through');
+  const sent = state.mails.length;
+  r = await call(report, { body: good, headers: { 'x-forwarded-for': '192.0.2.46' } });
+  assert.deepEqual([r.statusCode, r.body], [429, { ok: false, error: 'busy' }]);
+  assert.equal(state.mails.length, sent);
 
   // not configured / Redis down
   delete process.env.RESEND_API_KEY;

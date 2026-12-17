@@ -1,4 +1,7 @@
 // Shared by the site's functions. Files starting with "_" are not routes.
+// Env: UPSTASH_REDIS_REST_URL + UPSTASH_REDIS_REST_TOKEN (or KV_REST_API_URL + KV_REST_API_TOKEN),
+// HASH_PEPPER (set it: a long random secret, so someone holding only the Redis token can't brute-force IPv4s from the hashes),
+// GITHUB_TOKEN (optional, raises GitHub's rate limit for the download counts).
 const crypto = require('node:crypto');
 
 const REDIS_URL = () => process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
@@ -20,25 +23,27 @@ async function redis(...cmds) {
 
 const day = () => new Date().toISOString().slice(0, 10);
 
-/** A hash of the visitor that changes every day: the salt is random, lives in Redis for 48 h and is then gone, so old hashes can't be recomputed. No IP is stored. */
-async function visitorHash(req, withUA = true) {
+/** A hash of the visitor's IP that changes every day: the salt is random, lives in Redis for 48 h and is then gone, so old hashes can't be recomputed.
+ *  HASH_PEPPER never reaches Redis, so the Redis contents alone aren't enough to test guesses either. No IP is stored. */
+async function visitorHash(req) {
   const key = `salt:${day()}`;
   const [, salt] = await redis(['SET', key, crypto.randomBytes(16).toString('hex'), 'EX', '172800', 'NX'], ['GET', key]);
   const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || '';
-  return crypto.createHash('sha256').update(`${salt}|${ip}|${withUA ? req.headers['user-agent'] || '' : ''}`).digest('hex');
+  return crypto.createHmac('sha256', process.env.HASH_PEPPER || '').update(`${salt}|${ip}`).digest('hex');
 }
 
 const PLATFORMS = { mac: /macos.*\.zip$/i, win: /\.exe$/i, linux: /\.appimage$/i };
 const RELEASES = 'https://api.github.com/repos/SFWBrowser/SFW-Browser/releases?per_page=100';
 
-/** Download counts from GitHub, cached in Redis for 10 minutes. If GitHub fails, the last good count is used. */
+/** Download counts from GitHub, cached in Redis for 10 minutes. If GitHub fails, the last good count is used and GitHub isn't asked again for 10 minutes. */
 async function downloads() {
   const [cached] = await redis(['GET', 'downloads']).catch(() => [null]);
   const old = cached ? JSON.parse(cached) : null;
   if (old && Date.now() - old.t < 600e3) return old.d;
   try {
     // ponytail: first 100 releases only; page through Link headers if there are ever more.
-    const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site' } });
+    const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site',
+      ...(process.env.GITHUB_TOKEN && { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }) } });
     if (!r.ok) throw new Error(`github-${r.status}`);
     const d = { total: 0, mac: 0, win: 0, linux: 0 };
     for (const rel of await r.json()) for (const a of rel.assets || []) {
@@ -48,7 +53,9 @@ async function downloads() {
     await redis(['SET', 'downloads', JSON.stringify({ t: Date.now(), d })]).catch(() => {});
     return d;
   } catch {
-    return old ? old.d : null;
+    const d = old ? old.d : null;
+    await redis(['SET', 'downloads', JSON.stringify({ t: Date.now(), d })]).catch(() => {});   // back off instead of asking on every request
+    return d;
   }
 }
 
