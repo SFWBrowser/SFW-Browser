@@ -87,7 +87,7 @@ struct BrowserSource {
                 return ["History", "Bookmarks"].contains { fm.fileExists(atPath: u.appendingPathComponent($0).path) }
             }.sorted { $0.dir.localizedStandardCompare($1.dir) == .orderedAscending }
             for p in profiles {
-                out.append(BrowserSource(name: profiles.count > 1 && !p.name.isEmpty ? "\(b.name) — \(p.name)" : b.name,
+                out.append(BrowserSource(name: profiles.count > 1 && !p.name.isEmpty ? "\(b.name) (\(p.name))" : b.name,
                                          engine: .chromium(keychainService: b.service),
                                          profile: root.appendingPathComponent(p.dir), bundleID: b.bundle, home: home))
             }
@@ -99,7 +99,7 @@ struct BrowserSource {
                 .sorted { $0.lastPathComponent < $1.lastPathComponent }
             for p in profiles {
                 let short = p.lastPathComponent.split(separator: ".", maxSplits: 1).last.map(String.init) ?? p.lastPathComponent
-                out.append(BrowserSource(name: profiles.count > 1 ? "\(b.name) — \(short)" : b.name, engine: .firefox,
+                out.append(BrowserSource(name: profiles.count > 1 ? "\(b.name) (\(short))" : b.name, engine: .firefox,
                                          profile: p, bundleID: b.bundle, home: home))
             }
         }

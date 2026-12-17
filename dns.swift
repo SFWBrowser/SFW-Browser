@@ -8,12 +8,12 @@ struct DNSChoice {
     let id: String, name: String, url: String, addresses: [String]
     static let all: [DNSChoice] = [
         DNSChoice(id: "system", name: "System DNS (off)", url: "", addresses: []),
-        DNSChoice(id: "adguard", name: "AdGuard DNS — blocks ads and trackers", url: "https://dns.adguard-dns.com/dns-query", addresses: ["94.140.14.14", "94.140.15.15"]),
-        DNSChoice(id: "mullvad", name: "Mullvad DNS — blocks ads and trackers", url: "https://adblock.dns.mullvad.net/dns-query", addresses: ["194.242.2.3"]),
+        DNSChoice(id: "adguard", name: "AdGuard DNS: blocks ads and trackers", url: "https://dns.adguard-dns.com/dns-query", addresses: ["94.140.14.14", "94.140.15.15"]),
+        DNSChoice(id: "mullvad", name: "Mullvad DNS: blocks ads and trackers", url: "https://adblock.dns.mullvad.net/dns-query", addresses: ["194.242.2.3"]),
         DNSChoice(id: "cloudflare", name: "Cloudflare 1.1.1.1", url: "https://cloudflare-dns.com/dns-query", addresses: ["1.1.1.1", "1.0.0.1"]),
-        DNSChoice(id: "cloudflare-security", name: "Cloudflare 1.1.1.2 — blocks malware", url: "https://security.cloudflare-dns.com/dns-query", addresses: ["1.1.1.2", "1.0.0.2"]),
+        DNSChoice(id: "cloudflare-security", name: "Cloudflare 1.1.1.2: blocks malware", url: "https://security.cloudflare-dns.com/dns-query", addresses: ["1.1.1.2", "1.0.0.2"]),
         DNSChoice(id: "google", name: "Google 8.8.8.8", url: "https://dns.google/dns-query", addresses: ["8.8.8.8", "8.8.4.4"]),
-        DNSChoice(id: "quad9", name: "Quad9 9.9.9.9 — blocks malware", url: "https://dns.quad9.net/dns-query", addresses: ["9.9.9.9", "149.112.112.112"]),
+        DNSChoice(id: "quad9", name: "Quad9 9.9.9.9: blocks malware", url: "https://dns.quad9.net/dns-query", addresses: ["9.9.9.9", "149.112.112.112"]),
     ]
     static var current: DNSChoice {
         get { all.first { $0.id == defaults.string(forKey: "dns") } ?? all[1] }

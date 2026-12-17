@@ -8,7 +8,7 @@ let img = NSImage(size: NSSize(width: size, height: size), flipped: false) { _ i
     let bg = NSBezierPath(roundedRect: NSRect(x: 100, y: 100, width: 824, height: 824), xRadius: 185, yRadius: 185)
     NSGradient(colors: [NSColor(calibratedRed: 0.07, green: 0.36, blue: 0.40, alpha: 1),
                         NSColor(calibratedRed: 0.04, green: 0.10, blue: 0.16, alpha: 1)])!.draw(in: bg, angle: -70)
-    // Back window: faint, offset — the page behind.
+    // Back window, faint and offset: the page behind.
     NSColor(white: 1, alpha: 0.16).setFill()
     NSBezierPath(roundedRect: NSRect(x: 300, y: 330, width: 470, height: 380), xRadius: 46, yRadius: 46).fill()
     // Front window: translucent glass with a solid top bar.

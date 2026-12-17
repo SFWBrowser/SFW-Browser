@@ -11,8 +11,8 @@ enum VPNMode: String, CaseIterable {
     case warp, tor, off
     var title: String {
         switch self {
-        case .warp: return "Cloudflare WARP — free, unlimited, no account"
-        case .tor: return "Tor — free, most private, slower"
+        case .warp: return "Cloudflare WARP: free, unlimited, no account"
+        case .tor: return "Tor: free, most private, slower"
         case .off: return "Off (secure DNS only)"
         }
     }

@@ -9,8 +9,8 @@ const path = require('path');
 const http = require('http');
 
 const MODES = [
-  { id: 'warp', name: 'Cloudflare WARP — free, unlimited, no account' },
-  { id: 'tor', name: 'Tor — free, most private, slower' },
+  { id: 'warp', name: 'Cloudflare WARP: free, unlimited, no account' },
+  { id: 'tor', name: 'Tor: free, most private, slower' },
   { id: 'off', name: 'Off (secure DNS only)' },
 ];
 

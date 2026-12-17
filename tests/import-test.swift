@@ -6,7 +6,7 @@ func check(_ ok: Bool, _ what: String) { print(ok ? "ok  " : "FAIL", what); if !
 
 let home = URL(fileURLWithPath: CommandLine.arguments[1])
 let all = BrowserSource.discover(home: home)
-check(all.map(\.name) == ["Chrome — Personal", "Chrome — Work", "Zen", "Safari"], "discovers profiles: \(all.map(\.name))")
+check(all.map(\.name) == ["Chrome (Personal)", "Chrome (Work)", "Zen", "Safari"], "discovers profiles: \(all.map(\.name))")
 
 let chrome = all[0].read(Set(DataKind.allCases), chromiumPassword: Data("testpass".utf8))
 check(chrome.problems.isEmpty, "chrome reads without problems \(chrome.problems)")
