@@ -1,0 +1,37 @@
+# Builds the macOS app on every push to main and every pull request, so a compile break shows before a release tag.
+# No secrets: build.sh signs ad hoc, as in the release.
+name: macOS build
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-build-${{ github.ref }}
+  cancel-in-progress: true
+
+# The same pins as release.yml.
+env:
+  GO_VERSION: "1.26.x"
+  XCODE: "26.2"
+
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" || { ls -d /Applications/Xcode*; exit 1; }; swiftc --version
+      - name: Type-check
+        run: |
+          swiftc -typecheck -target arm64-apple-macos13 *.swift
+          swiftc -typecheck -target x86_64-apple-macos13 *.swift
+      - name: Build the universal app
+        run: UNIVERSAL=1 VERSION=0.0.0 ./build.sh "$RUNNER_TEMP"

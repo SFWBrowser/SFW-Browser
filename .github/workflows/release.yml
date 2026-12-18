@@ -8,6 +8,12 @@ on:
 permissions:
   contents: read
 
+# Pinned toolchains, the same in macos-build.yml. Go: the minor line, so security patches (wireproxy ships Go's
+# standard library) still come in. Xcode: the newest stable one on the macos-15 images.
+env:
+  GO_VERSION: "1.26.x"
+  XCODE: "26.2"
+
 jobs:
   windows:
     runs-on: windows-latest
@@ -15,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with: { go-version: stable, cache: false }
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - run: npm ci
@@ -29,7 +35,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with: { go-version: stable, cache: false }
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with: { node-version: 22 }
       - run: npm ci
@@ -43,7 +49,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with: { go-version: stable, cache: false }
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" || { ls -d /Applications/Xcode*; exit 1; }; swiftc --version
       - name: Build the universal app
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
@@ -65,7 +73,9 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
-        with: { go-version: stable, cache: false }
+        with: { go-version: "${{ env.GO_VERSION }}", cache: false }
+      - name: Select Xcode
+        run: sudo xcode-select -s "/Applications/Xcode_$XCODE.app" || { ls -d /Applications/Xcode*; exit 1; }; swiftc --version
       - name: Build the universal app
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
