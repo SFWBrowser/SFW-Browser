@@ -39,6 +39,8 @@
   <figure class="stage">
     <picture>
       <source media="(prefers-reduced-motion: reduce)" srcset="media/sfwb-logo.webp" type="image/webp">
+      <!-- the 2.5 MB loop costs phones seconds of LCP: they get the 14 KB still -->
+      <source media="(max-width: 700px)" srcset="media/sfwb-logo.webp" type="image/webp">
       <source srcset="media/sfwb-loop.webp" type="image/webp">
       <img src="media/sfwb-logo.png" width="800" height="400" fetchpriority="high"
         alt="The SFWB logo: a chameleon walks in front of the SFWB wordmark, turns to look at you and changes from skin to frosted glass">
