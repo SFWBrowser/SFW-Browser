@@ -72,7 +72,11 @@ if (require.main === module) (async () => {
 
   // visits and unique visitors: one visit per address per 30 minutes, visitors by address only
   let r = await call(hit);
-  assert.deepEqual(r.body, { ok: true, counted: true, visitors: 1, visits: 1, downloads: 5160, platforms: { mac: 1200, win: 3400, linux: 560 } });
+  const files = { mac: { name: 'SFW-Browser-macOS-0.4.0.zip', url: 'https://github.test/SFW-Browser-macOS-0.4.0.zip', size: 50e6 },
+    win: { name: 'SFW-Browser-Setup-0.4.0.exe', url: 'https://github.test/SFW-Browser-Setup-0.4.0.exe', size: 50e6 },
+    linux: { name: 'SFW-Browser-0.4.0.AppImage', url: 'https://github.test/SFW-Browser-0.4.0.AppImage', size: 50e6 } };
+  assert.deepEqual(r.body, { ok: true, counted: true, visitors: 1, visits: 1, downloads: 5160, platforms: { mac: 1200, win: 3400, linux: 560 },
+    release: { version: 'v0.4.0', files } }, 'the newest release that is not a prerelease');
   assert.equal(state.githubAuth, undefined, 'no GitHub token, no Authorization');
   r = await call(hit);
   assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [false, 1, 1], 'repeat within 30 minutes not counted');
@@ -122,7 +126,7 @@ if (require.main === module) (async () => {
   n = state.commands;
   r = await call(stats, { method: 'GET' });
   assert.equal(r.headers['cache-control'], 'public, s-maxage=300');
-  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads], [3, 5, 5160]);
+  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads, r.body.release.version], [3, 5, 5160, 'v0.4.0']);
   assert.equal(state.commands - n, 2, 'stats on a warm instance: the two counters only');
   const now = Date.now;
   Date.now = () => now() + 11 * 60e3;   // the 10 minutes are up

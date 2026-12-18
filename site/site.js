@@ -63,10 +63,9 @@ function showOS() {
 }
 if (OS) document.querySelector(`.os[data-os="${OS}"]`)?.classList.add('mine');
 
-// Download links come from the newest GitHub release; until it answers (or if it can't), they open the release page.
+// Download links come from the newest GitHub release, which the site's own /api answers below (cached there, so visitors
+// never call GitHub); until it answers (or if it can't), they open the release page.
 // The version comes from the same answer; until then, or without it, from version.json (kept by hand), else it stays hidden.
-// Only pages that show a version or a download link ask.
-const PICK = { mac: a => /macos.*\.zip$/i.test(a.name), win: a => /\.exe$/i.test(a.name), linux: a => /\.appimage$/i.test(a.name) };
 let released = false;
 function showVer(v) {
   for (const w of document.querySelectorAll('[data-ver]')) { w.querySelector('.ver').textContent = v; w.hidden = false; }
@@ -74,26 +73,22 @@ function showVer(v) {
 if (document.querySelector('[data-ver]')) fetch('version.json').then(r => r.ok ? r.json() : Promise.reject(r.status))
   .then(d => { if (!released && typeof d.version === 'string') showVer('v' + d.version); })
   .catch(() => {});
-if (document.querySelector('[data-ver], .os, #hero-dl')) fetch('https://api.github.com/repos/SFWBrowser/SFW-Browser/releases/latest')
-  .then(r => r.ok ? r.json() : Promise.reject(r.status))
-  .then(rel => {
-    released = true;
-    showVer(rel.tag_name);
-    for (const [os, ok] of Object.entries(PICK)) {
-      const a = rel.assets.find(ok);
-      if (!a) continue;
-      const card = document.querySelector(`.os[data-os="${os}"]`);
-      if (card) {
-        card.href = a.browser_download_url;
-        card.querySelector('.file').textContent = `${a.name} · ${(a.size / 1048576).toFixed(0)} MB`;
-      }
-      const hero = document.getElementById('hero-dl');
-      if (hero && os === OS) hero.href = a.browser_download_url;
+function showRelease(rel) {
+  if (!rel || typeof rel.version !== 'string') return;
+  released = true;
+  showVer(rel.version);
+  for (const [os, a] of Object.entries(rel.files || {})) {
+    const card = document.querySelector(`.os[data-os="${os}"]`);
+    if (card) {
+      card.href = a.url;
+      card.querySelector('.file').textContent = `${a.name} · ${(a.size / 1048576).toFixed(0)} MB`;
     }
-  })
-  .catch(() => {});
+    const hero = document.getElementById('hero-dl');
+    if (hero && os === OS) hero.href = a.url;
+  }
+}
 
-// Visits and downloads. One visit is counted per tab session, never with Do Not Track or Global Privacy Control on.
+// Visits, downloads and the newest release. One visit is counted per tab session, never with Do Not Track or Global Privacy Control on.
 // The site works the same if the counter can't be reached: the numbers just stay hidden.
 const counts = {};
 function showStats(animate) {
@@ -111,9 +106,9 @@ function showStats(animate) {
 }
 const quiet = navigator.doNotTrack === '1' || navigator.globalPrivacyControl === true;
 const ask = !load('sessionStorage', 'sfwbVisit') && !quiet ? fetch('/api/hit', { method: 'POST' }).then(r => (r.ok && save('sessionStorage', 'sfwbVisit', 1), r))
-  : document.querySelector('[data-stat]') ? fetch('/api/stats') : null;
+  : document.querySelector('[data-stat], [data-ver], .os, #hero-dl') ? fetch('/api/stats') : null;
 ask?.then(r => r.ok ? r.json() : Promise.reject(r.status))
-  .then(d => { Object.assign(counts, { downloads: d.downloads, visitors: d.visitors }, d.platforms); showStats(true); })
+  .then(d => { showRelease(d.release); Object.assign(counts, { downloads: d.downloads, visitors: d.visitors }, d.platforms); showStats(true); })
   .catch(() => {});
 
 // The report dialog.

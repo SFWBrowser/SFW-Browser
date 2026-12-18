@@ -42,9 +42,21 @@ async function visitorHash(req) {
 const PLATFORMS = { mac: /macos.*\.zip$/i, win: /\.exe$/i, linux: /\.appimage$/i };
 const RELEASES = 'https://api.github.com/repos/SFWBrowser/SFW-Browser/releases?per_page=100';
 
+/** The newest release's file for each system: { version, files: { mac: { name, url, size }, ... } }, or null. */
+function latest(releases) {
+  const rel = releases.find(r => !r.draft && !r.prerelease);   // what GitHub's /releases/latest answers
+  if (!rel) return null;
+  const files = {};
+  for (const [os, re] of Object.entries(PLATFORMS)) {
+    const a = (rel.assets || []).find(x => re.test(x.name));
+    if (a) files[os] = { name: a.name, url: a.browser_download_url, size: a.size };
+  }
+  return { version: rel.tag_name, files };
+}
+
 let mem = null;   // this instance's copy of the Redis entry, so a warm instance doesn't ask Redis either
 
-/** Download counts from GitHub, cached for 10 minutes. If GitHub fails, the last good count is used and GitHub isn't asked again for 10 minutes. */
+/** Download counts and the newest release from GitHub, cached for 10 minutes. If GitHub fails, the last good answer is used and GitHub isn't asked again for 10 minutes. */
 async function downloads() {
   if (mem && Date.now() - mem.t < 600e3) return mem.d;
   const [cached] = await redis(['GET', 'downloads']).catch(() => [null]);
@@ -55,8 +67,9 @@ async function downloads() {
     const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site',
       ...(process.env.GITHUB_TOKEN && { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }) } });
     if (!r.ok) throw new Error(`github-${r.status}`);
-    const d = { total: 0, mac: 0, win: 0, linux: 0 };
-    for (const rel of await r.json()) for (const a of rel.assets || []) {
+    const releases = await r.json();
+    const d = { total: 0, mac: 0, win: 0, linux: 0, release: latest(releases) };
+    for (const rel of releases) for (const a of rel.assets || []) {
       d.total += a.download_count;
       for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) d[os] += a.download_count;
     }
@@ -70,7 +83,7 @@ async function downloads() {
   }
 }
 
-/** { visitors, visits, downloads, platforms }; a part that can't be read is null. known: { visitors, visits } already read. */
+/** { visitors, visits, downloads, platforms, release }; a part that can't be read is null. known: { visitors, visits } already read. */
 async function stats(known) {
   const [counts, dl] = await Promise.all([
     known ? [known.visitors, known.visits] : redis(['GET', 'visitors'], ['GET', 'visits']).catch(() => null),
@@ -81,6 +94,7 @@ async function stats(known) {
     visits: counts ? Number(counts[1] || 0) : null,
     downloads: dl ? dl.total : null,
     platforms: dl ? { mac: dl.mac, win: dl.win, linux: dl.linux } : null,
+    release: dl?.release || null,
   };
 }
 
