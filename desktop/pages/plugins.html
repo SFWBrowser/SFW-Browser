@@ -1,0 +1,113 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Plugins</title><link rel="stylesheet" href="sfwb://assets/style.css">
+<style>
+  @font-face { font-family: "Bagel Fat One"; src: url(bagel-fat-one.woff2) format("woff2"); font-display: block; }
+  /* Room on the left of this row for the catalog's search, later. */
+  .bar { display: flex; justify-content: flex-end; align-items: center; gap: 12px; margin: 0 0 12px; min-height: 30px; }
+  .bar label { margin: 0; display: flex; align-items: center; gap: 6px; }
+  #cards { display: grid; gap: 12px; }
+  .card { display: grid; grid-template-columns: 36px 1fr auto; gap: 4px 14px; align-items: start; margin: 0; }
+  .icon { width: 28px; height: 28px; margin-top: 2px; background: var(--accent); -webkit-mask: var(--src) center / contain no-repeat; mask: var(--src) center / contain no-repeat; }
+  .head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+  .head h2 { margin: 0; }
+  .ver, .by { font-size: 12px; color: var(--note); }
+  .badge { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--ink); }
+  .desc { grid-column: 2; margin: 2px 0 0; line-height: 1.4; }
+  .settings { grid-column: 2 / -1; display: grid; gap: 8px; margin-top: 8px; padding-top: 10px; border-top: 1px solid var(--line); }
+  .settings:empty { display: none; }
+  .settings label { margin: 0; display: flex; align-items: center; gap: 8px; }
+  .settings input[type=number] { width: 64px; font: inherit; padding: 3px 6px; border-radius: 7px; border: 1px solid var(--line); background: Field; color: FieldText; }
+  .card.off .settings { opacity: .5; }
+  .warn { border: 1px solid #c77d1a80; background: #c77d1a1a; border-radius: 10px; padding: 10px 12px; line-height: 1.4; }
+  .warn p { margin: 0 0 8px; }
+  .warn .btns { display: flex; gap: 8px; }
+  [role=switch] { appearance: none; flex: none; position: relative; width: 34px; height: 20px; margin: 2px 0 0; border-radius: 10px; background: #8886; transition: background .15s; }
+  [role=switch]::before { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 2px #0004; }
+  [role=switch]:checked { background: var(--accent); }
+  [role=switch]:checked::before { transform: translateX(14px); }
+  @media (prefers-reduced-motion: reduce) { [role=switch], [role=switch]::before { transition: none; } }
+</style></head>
+<body class="brand">
+<header class="brand-head">
+  <div><h1>Plugins</h1><p class="note">Plugins add to what the browser does. Turn one off and the browser goes back to its own way of doing it.</p></div>
+  <img class="mascot" src="chameleon.png" alt="">
+</header>
+<div class="bar"><label><input type="checkbox" role="switch" id="onlyOn"> Show only enabled</label></div>
+<div id="cards"></div>
+<p class="empty" id="none" hidden>No plugins are enabled.</p>
+<script>
+const $ = id => document.getElementById(id);
+const call = (cmd, ...a) => sfwb.invoke(cmd, ...a);
+let list = [];
+
+function setting(p, d) {
+  const id = `${p.id}-${d.key}`, row = document.createElement('div');
+  if (d.type === 'boolean') {
+    row.innerHTML = `<label><input type="checkbox" id="${id}"> <span></span></label>`;
+    const box = row.querySelector('input');
+    box.checked = d.value;
+    box.onchange = () => {
+      // A setting with a warning asks first when it's turned on.
+      if (box.checked && d.warning) { box.checked = false; return warn(row, d, () => save(p, d, true)); }
+      save(p, d, box.checked);
+    };
+  } else {
+    row.innerHTML = `<label><span></span> <input type="number" id="${id}"></label>`;
+    const n = row.querySelector('input');
+    Object.assign(n, { value: d.value, min: d.min ?? '', max: d.max ?? '', step: 1 });
+    n.onchange = async () => { n.value = await call('pluginSet', p.id, d.key, Number(n.value)); };
+  }
+  row.querySelector('span').textContent = d.label;
+  return row;
+}
+async function save(p, d, v) { d.value = await call('pluginSet', p.id, d.key, v); render(); }
+
+function warn(row, d, ok) {
+  row.querySelector('.warn')?.remove();
+  const w = document.createElement('div');
+  w.className = 'warn';
+  w.setAttribute('role', 'alert');
+  w.innerHTML = '<p></p><div class="btns"><button class="yes">Turn On Anyway</button><button class="no">Cancel</button></div>';
+  w.querySelector('p').textContent = d.warning;
+  w.querySelector('.yes').onclick = ok;
+  w.querySelector('.no').onclick = () => { w.remove(); row.querySelector('input').focus(); };
+  row.append(w);
+  w.querySelector('.no').focus();
+}
+
+function render() {
+  const cards = $('cards'), only = $('onlyOn').checked;
+  cards.textContent = '';
+  for (const p of list) {
+    if (only && !p.enabled) continue;
+    const c = document.createElement('section');
+    c.className = 'card' + (p.enabled ? '' : ' off');
+    c.dataset.id = p.id;
+    c.innerHTML = `<div class="icon" aria-hidden="true"></div>
+      <div><div class="head"><h2></h2><span class="ver"></span></div><span class="by"></span></div>
+      <input type="checkbox" role="switch" class="on">
+      <p class="desc note"></p><div class="settings"></div>`;
+    if (p.icon) c.querySelector('.icon').style.setProperty('--src', `url("${p.icon}")`);
+    c.querySelector('h2').textContent = p.name;
+    c.querySelector('.ver').textContent = p.version && 'Version ' + p.version;
+    if (p.official) c.querySelector('.head').insertAdjacentHTML('beforeend', '<span class="badge">Official</span>');
+    c.querySelector('.by').textContent = p.author && 'By ' + p.author;
+    c.querySelector('.desc').textContent = p.description;
+    const sw = c.querySelector('.on');
+    sw.checked = p.enabled;
+    sw.setAttribute('aria-label', p.name);
+    sw.onchange = async () => { await call('pluginEnable', p.id, sw.checked); await load(); c.isConnected || cards.querySelector(`[data-id="${p.id}"] .on`)?.focus(); };
+    for (const d of p.settings) {
+      const row = setting(p, d);
+      row.querySelectorAll('input').forEach(i => { i.disabled = !p.enabled; });
+      c.querySelector('.settings').append(row);
+    }
+    cards.append(c);
+  }
+  $('none').hidden = !only || list.some(p => p.enabled);
+}
+async function load() { list = await call('plugins'); render(); }
+$('onlyOn').onchange = render;
+load();
+</script>
+</body></html>

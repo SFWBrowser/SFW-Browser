@@ -61,7 +61,15 @@
   #starPanel .btns button { width: auto; height: 26px; padding: 0 14px; font: inherit; font-size: 12px; border: 1px solid #fff3; }
   #starPanel .btns .primary { background: #3a8ee6; border-color: #3a8ee6; color: #fff; }
   #starPanel .btns .primary:hover { background: #4b9bef; }
-  @media (prefers-reduced-motion: reduce) { #shieldPanel.anim, #shieldPanel.anim > *, #starPanel.anim { animation: none; } }
+  /* A plugin's popup: its own page in a frame, in a panel that grows out of its icon like the star's. */
+  .plug i { width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--src) center / contain no-repeat; }
+  #plugPanel { position: absolute; top: calc(var(--bh) + 2px); width: 320px; max-width: calc(100vw - 12px); height: 380px; box-sizing: border-box;
+    border-radius: 10px; background: rgba(44, 44, 46, .98); border: 1px solid #fff2; box-shadow: 0 8px 24px #0007; overflow: hidden;
+    color-scheme: dark; transform-origin: var(--ox) var(--oy); }
+  #plugPanel:not(.anim) { visibility: hidden; }
+  #plugPanel.anim { animation: morph .18s ease-out backwards; }
+  #plugPanel iframe { display: block; width: 100%; height: 100%; border: 0; color-scheme: dark; }
+  @media (prefers-reduced-motion: reduce) { #shieldPanel.anim, #shieldPanel.anim > *, #starPanel.anim, #plugPanel.anim { animation: none; } }
   /* The bookmarks bar, and the menus its folders open. */
   #bmRow { -webkit-app-region: no-drag; gap: 2px; position: relative; overflow: hidden; }
   .bmi { width: auto; max-width: 170px; padding: 0 7px 0 5px; gap: 5px; display: flex; align-items: center; justify-content: flex-start; font: inherit; }
@@ -110,6 +118,7 @@
       <button id="star" draggable="true" aria-haspopup="dialog" aria-controls="starPanel" aria-expanded="false" hidden></button></div>
     <button data-cmd="toggleFill" title="Fill window with video (Ctrl+Shift+F)">ICON:fill</button>
     <button id="shield" title="Ad blocker" aria-haspopup="dialog" aria-controls="shieldPanel" aria-expanded="false"></button>
+    <span id="plugIcons" style="display: contents"></span>
     <button id="opacity" title="Opacity (Ctrl+Alt+Up, Ctrl+Alt+Down)">ICON:opacity</button>
     <button id="pin" data-cmd="togglePin"></button>
   </div>
@@ -123,6 +132,7 @@
   <label class="field" id="newRow" hidden><span>New</span><input id="bmNewFolder" placeholder="Folder name" spellcheck="false"></label>
   <div class="btns"><button id="bmRemove">Remove</button><button id="bmDone" class="primary">Done</button></div>
 </div>
+<div id="plugPanel" role="dialog" hidden><iframe id="plugFrame" src="about:blank"></iframe></div>
 <div id="pop" hidden><input id="slider" type="range" min="0.5" max="1" step="0.01" aria-label="Window opacity"></div>
 <div id="shieldPanel" role="dialog" aria-label="Ad blocker, VPN and DNS" hidden>
   <div class="cap">Ad blocker</div>
@@ -135,6 +145,8 @@
   <button id="vpnRetry" hidden>Retry</button>
   <div class="cap" id="dnsCap">Secure DNS</div>
   <select id="dnsMode" aria-labelledby="dnsCap"></select>
+  <div class="cap">Screen sharing</div>
+  <label class="sw" id="capRow"><span>Hide from screen sharing</span><input type="checkbox" role="switch" id="capOn"></label>
   <button id="allSettings">All settings…</button>
 </div>
 <script>
@@ -188,6 +200,7 @@ sfwb.on('state', s => {
   $('pin').title = (s.onTop ? 'Stop keeping on top' : 'Keep on top') + ' (Ctrl+Alt+T)';
   slider.min = s.minOpacity;
   slider.value = s.opacity;
+  showPlugins(s.plugins || []);
 });
 
 // Tabs: click selects, the x or a middle click closes, right-click shows the tab bar menu. From the keyboard: the tab
@@ -231,7 +244,7 @@ $('bar').oncontextmenu = e => { if (e.target.closest('input')) return; e.prevent
 
 // While the address field, a popover or a drag is in use the bar stays; the popovers make it taller.
 const report = () => {
-  const open = [pop, panel, starPanel, ...menus.map(m => m.el)].filter(p => !p.hidden);
+  const open = [pop, panel, starPanel, plugPanel, ...menus.map(m => m.el)].filter(p => !p.hidden);
   $('shield').setAttribute('aria-expanded', !panel.hidden);
   star.setAttribute('aria-expanded', !starPanel.hidden);
   // A panel's full height, even while it is cut short by the view; the main process keeps it within the window.
@@ -271,6 +284,7 @@ document.addEventListener('mousedown', e => {
   if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#opacity')) { pop.hidden = true; report(); }
   if (!panel.hidden && !panel.contains(e.target) && !e.target.closest('#shield')) closePanel();
   if (!starPanel.hidden && !starPanel.contains(e.target) && !e.target.closest('#star')) closeStar(true);
+  if (plugOpen && !plugPanel.contains(e.target) && !e.target.closest('.plug')) closePlugin();
   if (menus.length && !e.target.closest('.menu, .bmi:not(.menu .bmi), #bmMore')) closeMenus();
 });
 document.addEventListener('keydown', e => {
@@ -278,6 +292,7 @@ document.addEventListener('keydown', e => {
   if (!pop.hidden) { pop.hidden = true; report(); }
   if (!panel.hidden) { closePanel(); $('shield').focus(); }
   if (!starPanel.hidden) closeStar(true);   // as on macOS: Escape keeps the edits
+  if (plugOpen) { const b = plugButton(); closePlugin(); b?.focus(); }
   if (menus.length) { const a = menus.at(-1).anchor; closeMenus(menus.length - 1); a.focus(); }
 });
 
@@ -306,6 +321,8 @@ async function fillPanel() {
   }
   $('vpnStatus').textContent = s.vpnStatus;
   $('vpnRetry').hidden = !s.vpnDown;
+  $('capOn').checked = s.hideFromCapture;
+  $('capRow').hidden = $('capRow').previousElementSibling.hidden = s.platform === 'linux';   // Linux can't hide windows from captures
 }
 $('shield').onclick = async e => {
   if (!panel.hidden) return closePanel();
@@ -320,12 +337,70 @@ $('shield').onclick = async e => {
   if (e.detail === 0) panel.querySelector('input:enabled, select').focus();   // opened from the keyboard
 };
 function closePanel() { panel.hidden = true; panel.classList.remove('anim'); report(); }
-sfwb.on('pageClick', () => { pop.hidden = true; closePanel(); closeMenus(); if (!starPanel.hidden) closeStar(true); });
+sfwb.on('pageClick', () => { pop.hidden = true; closePanel(); closeMenus(); closePlugin(); if (!starPanel.hidden) closeStar(true); });
 $('adOn').onchange = e => call('set', 'adblock', e.target.checked);
 $('siteOn').onchange = () => call('toggleShield');
 $('vpnMode').onchange = e => call('set', 'vpn', e.target.value);
 $('dnsMode').onchange = e => call('set', 'dns', e.target.value).then(fillPanel);
 $('allSettings').onclick = () => { closePanel(); call('openSettings'); };
+$('capOn').onchange = e => call('set', 'hideFromCapture', e.target.checked);
+
+// Plugins: an icon after the shield for each one that is on and has a popup. The popup is the plugin's own page, from
+// another origin and with only the plugin API (see preload.js), shown in a panel that grows out of its icon.
+const plugPanel = $('plugPanel'), plugFrame = $('plugFrame');
+let plugOpen = null, plugKey = '';
+const plugButton = () => plugOpen && document.querySelector(`.plug[data-id="${plugOpen}"]`);
+function showPlugins(list) {
+  const key = JSON.stringify(list);
+  if (key === plugKey) return;
+  plugKey = key;
+  $('plugIcons').textContent = '';
+  for (const p of list) {
+    const b = document.createElement('button');
+    b.className = 'plug';
+    b.dataset.id = p.id;
+    b.title = p.name;
+    b.setAttribute('aria-label', p.name);
+    b.setAttribute('aria-haspopup', 'dialog');
+    b.setAttribute('aria-controls', 'plugPanel');
+    b.setAttribute('aria-expanded', String(plugOpen === p.id));
+    b.innerHTML = '<i aria-hidden="true"></i>';
+    if (p.icon) b.firstChild.style.setProperty('--src', `url("${p.icon}")`);
+    b.onclick = e => openPlugin(p, b, e.detail === 0);
+    $('plugIcons').append(b);
+  }
+  if (plugOpen && !list.some(p => p.id === plugOpen)) closePlugin();   // turned off while open
+}
+async function openPlugin(p, b, keyboard) {
+  const was = plugOpen;
+  closePlugin();
+  if (was === p.id) return;
+  plugOpen = p.id;
+  plugFrame.title = p.name;
+  plugPanel.setAttribute('aria-label', p.name);
+  plugFrame.src = `sfwb-plugin://${p.id}/${p.popup}`;
+  plugPanel.classList.remove('anim');
+  plugPanel.hidden = false;
+  const r = b.getBoundingClientRect(), left = Math.max(6, Math.min(innerWidth - plugPanel.offsetWidth - 6, r.right + 8 - plugPanel.offsetWidth));
+  plugPanel.style.left = left + 'px';
+  plugPanel.style.setProperty('--ox', r.left + r.width / 2 - left + 'px');
+  plugPanel.style.setProperty('--oy', r.top + r.height / 2 - plugPanel.offsetTop + 'px');
+  b.setAttribute('aria-expanded', 'true');
+  await report();   // tall enough before it shows
+  plugPanel.classList.add('anim');
+  if (keyboard) plugFrame.focus();
+}
+function closePlugin() {
+  if (!plugOpen) return;
+  plugButton()?.setAttribute('aria-expanded', 'false');
+  plugOpen = null;
+  plugPanel.hidden = true;
+  plugPanel.classList.remove('anim');
+  plugFrame.src = 'about:blank';
+  report();
+}
+// Escape inside the popup (its own page) comes through the main process.
+sfwb.on('closePlugin', () => { const b = plugButton(); closePlugin(); b?.focus(); });
 $('vpnRetry').onclick = () => call('vpnRetry');
 
 // Moving the window by the bar's background. The system does it through -webkit-app-region where it can;

@@ -5,7 +5,11 @@ import CryptoKit
 import Network
 import WebKit
 
-extension Notification.Name { static let sfwbVPN = Notification.Name("sfwbVPN") }
+extension Notification.Name {
+    static let sfwbVPN = Notification.Name("sfwbVPN")
+    /// The pages' route changed: the VPN came up or went down, or the secure-DNS proxy moved.
+    static let sfwbRoute = Notification.Name("sfwbRoute")
+}
 
 enum VPNMode: String, CaseIterable {
     case warp, tor, off
@@ -23,6 +27,8 @@ final class VPN {
     /// The running tunnel and its SOCKS port: set and cleared on the main thread only.
     private var process: Process?
     private(set) var socksPort: UInt16 = 0
+    /// The tunnel's HTTP proxy, for helpers that speak only HTTP proxies (aria2): wireproxy's, or Tor's HTTPTunnelPort.
+    private(set) var httpPort: UInt16 = 0
     private(set) var status = "Off"
     /// Each start gets a number; a start that a newer one has replaced drops its result and ends only its own helper.
     private var generation = 0
@@ -63,6 +69,7 @@ final class VPN {
                 case .success(let t):
                     self.process = t.process
                     self.socksPort = t.port
+                    self.httpPort = t.http
                     if let info = t.info { self.watch(t.process, info: info) }
                     self.status = mode == .tor ? "Connected through Tor" : "Connected through Cloudflare WARP"
                 case .failure(let e):
@@ -87,13 +94,14 @@ final class VPN {
         let p = process
         process = nil   // first, so its end isn't taken for a dropped tunnel
         socksPort = 0
+        httpPort = 0
         p?.terminate()
     }
 
     private func changed() { NotificationCenter.default.post(name: .sfwbVPN, object: nil) }
 
-    /// A started helper: its process, SOCKS port, and (WARP) the address of its health check.
-    struct Tunnel { let process: Process; let port: UInt16; var info: UInt16? }
+    /// A started helper: its process, SOCKS and HTTP proxy ports, and (WARP) the address of its health check.
+    struct Tunnel { let process: Process; let port: UInt16; let http: UInt16; var info: UInt16? }
 
     // MARK: WARP
 
@@ -127,7 +135,7 @@ final class VPN {
     /// One endpoint: ready once a ping to 1.1.1.1 comes back through the tunnel (wireproxy's /readyz with CheckAlive;
     /// without CheckAlive it always says ready). Returns the tunnel, or nil after 4 seconds.
     private func tryWARP(_ bin: URL, _ account: Account, _ endpoint: String, _ gen: Int) throws -> Tunnel? {
-        let port = try VPN.freePort(), info = try VPN.freePort()
+        let port = try VPN.freePort(), info = try VPN.freePort(), http = try VPN.freePort()
         let dns = DNSChoice.current.addresses.first ?? "1.1.1.1"
         let conf = """
         [Interface]
@@ -147,6 +155,9 @@ final class VPN {
 
         [Socks5]
         BindAddress = 127.0.0.1:\(port)
+
+        [http]
+        BindAddress = 127.0.0.1:\(http)
         """
         // Each start its own file, so a replaced start still being set up can't overwrite the newer one's.
         let file = dir.appendingPathComponent("warp-\(gen).conf")
@@ -158,7 +169,7 @@ final class VPN {
         let deadline = Date().addingTimeInterval(4)
         while Date() < deadline && isCurrent(gen) {
             if !p.isRunning { throw VPNError("the tunnel stopped.") }
-            if VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200 { return Tunnel(process: p, port: port, info: info) }
+            if VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200 { return Tunnel(process: p, port: port, http: http, info: info) }
             Thread.sleep(forTimeInterval: 0.25)
         }
         p.terminate()
@@ -184,12 +195,12 @@ final class VPN {
 
     private func startTor(_ gen: Int) throws -> Tunnel {
         guard let bin = VPN.torBinary, FileManager.default.isExecutableFile(atPath: bin.path) else { throw VPNError("the Tor component is missing.") }
-        let port = try VPN.freePort()
+        let port = try VPN.freePort(), http = try VPN.freePort()
         let data = dir.appendingPathComponent("Tor")
         try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         let log = dir.appendingPathComponent("tor-\(gen).log")
         try? FileManager.default.removeItem(at: log)
-        let p = try launch(bin, ["--SocksPort", "127.0.0.1:\(port)", "--DataDirectory", data.path, "--ClientOnly", "1",
+        let p = try launch(bin, ["--SocksPort", "127.0.0.1:\(port)", "--HTTPTunnelPort", "127.0.0.1:\(http)", "--DataDirectory", data.path, "--ClientOnly", "1",
                                  "--Log", "notice file \(log.path)", "--AvoidDiskWrites", "1"])
         defer { try? FileManager.default.removeItem(at: log) }
         // Ready when Tor reports "Bootstrapped 100%"; the first start builds its circuits, so allow a minute.
@@ -197,7 +208,7 @@ final class VPN {
         while Date() < deadline {
             guard isCurrent(gen) else { p.terminate(); throw VPNError("replaced.") }
             if !p.isRunning { throw VPNError("Tor stopped.") }
-            if let t = try? String(contentsOf: log, encoding: .utf8), t.contains("Bootstrapped 100%") { return Tunnel(process: p, port: port) }
+            if let t = try? String(contentsOf: log, encoding: .utf8), t.contains("Bootstrapped 100%") { return Tunnel(process: p, port: port, http: http) }
             Thread.sleep(forTimeInterval: 0.5)
         }
         p.terminate()
@@ -220,6 +231,7 @@ final class VPN {
                 // The tunnel died on its own: hold the pages, say so, and try again shortly.
                 self.process = nil
                 self.socksPort = 0
+                self.httpPort = 0
                 self.status = "Reconnecting… " + VPN.held
                 NetworkRoute.apply()
                 self.changed()
@@ -339,6 +351,7 @@ enum NetworkRoute {
         // connection to the tunnel by name instead, and the tunnel's own DNS (WARP: the chosen service; Tor: its exit) answers.
         DNSProxy.shared.upstreamSOCKS = VPN.shared.running ? VPN.shared.socksPort : 0
         WKWebsiteDataStore.default().proxyConfigurations = proxy().map { [$0] } ?? []
+        NotificationCenter.default.post(name: .sfwbRoute, object: nil)
     }
 
     @available(macOS 14, *)

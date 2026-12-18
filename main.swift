@@ -121,88 +121,6 @@ func listPage(title: String, search: String, rows: String, empty: String) -> Str
     """
 }
 
-// MARK: downloads
-
-final class Downloads: NSObject, WKDownloadDelegate, WKScriptMessageHandler {
-    static let shared = Downloads()
-    final class Item {
-        var name: String; var dest: URL?; var state = "Downloading"
-        var progress: Progress?
-        init(name: String) { self.name = name }
-    }
-    private(set) var items: [Item] = []
-    private var byDownload: [ObjectIdentifier: Item] = [:]
-    private var observers: [NSKeyValueObservation] = []
-    private var pending = false
-
-    func track(_ d: WKDownload) {
-        d.delegate = self
-        let item = Item(name: d.originalRequest?.url?.lastPathComponent ?? "download")
-        item.progress = d.progress
-        items.append(item)
-        byDownload[ObjectIdentifier(d)] = item
-        observers.append(d.progress.observe(\.fractionCompleted) { [weak self] _, _ in self?.changed() })
-        changed()
-    }
-    func download(_ d: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        let dir = FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0]
-        let base = (suggestedFilename as NSString).deletingPathExtension, ext = (suggestedFilename as NSString).pathExtension
-        var dest = dir.appendingPathComponent(suggestedFilename), n = 1
-        while FileManager.default.fileExists(atPath: dest.path) {
-            dest = dir.appendingPathComponent(ext.isEmpty ? "\(base) (\(n))" : "\(base) (\(n)).\(ext)"); n += 1
-        }
-        if let item = byDownload[ObjectIdentifier(d)] { item.dest = dest; item.name = dest.lastPathComponent }
-        changed()
-        completionHandler(dest)
-    }
-    func downloadDidFinish(_ d: WKDownload) { byDownload[ObjectIdentifier(d)]?.state = "Done"; changed() }
-    func download(_ d: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        byDownload[ObjectIdentifier(d)]?.state = "Failed"; changed()
-    }
-    // Coalesce progress updates into at most a few page refreshes a second.
-    private func changed() {
-        guard !pending else { return }
-        pending = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-            self.pending = false
-            NotificationCenter.default.post(name: .sfwbDownloads, object: nil)
-        }
-    }
-    // The downloads page asks to show a file (by its index in the list, never a path) or the folder.
-    func userContentController(_ c: WKUserContentController, didReceive m: WKScriptMessage) {
-        // Only the browser's own pages (loaded with an sfwb:// base URL) may ask; websites can't get that origin.
-        guard m.frameInfo.isMainFrame, m.frameInfo.securityOrigin.protocol == "sfwb", let body = m.body as? [String: Any] else { return }
-        if let i = body["reveal"] as? Int, items.indices.contains(i), let d = items[i].dest {
-            NSWorkspace.shared.activateFileViewerSelecting([d])
-        } else if body["folder"] != nil {
-            NSWorkspace.shared.open(FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask)[0])
-        }
-    }
-    func rows() -> String {
-        let rows = items.enumerated().reversed().map { i, it -> String in
-            let status = it.state == "Downloading" ? "\(Int((it.progress?.fractionCompleted ?? 0) * 100))%" : it.state
-            return "<a onclick='webkit.messageHandlers.sfwb.postMessage({reveal:\(i)})'><span class=n>\(esc(it.name))</span><span class=s>\(status)</span></a>"
-        }.joined()
-        return rows.isEmpty ? "<p class=empty>No downloads yet.</p>" : rows
-    }
-    func html() -> String {
-        """
-        <!doctype html><html><head><meta charset=utf-8><title>\(downloadsTitle)</title><style>
-        :root { color-scheme: light dark; }
-        body { font: 13px -apple-system, system-ui; margin: 0 auto; max-width: 760px; padding: 24px; }
-        h1 { font-size: 15px; display: flex; justify-content: space-between; align-items: center; }
-        button { font: inherit; }
-        a { display: flex; gap: 12px; padding: 6px 8px; border-radius: 6px; cursor: default; }
-        a:hover { background: #8882; } .n { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-        .s { opacity: .6; } .empty { opacity: .6; }
-        </style></head><body>
-        <h1>Downloads <button onclick='webkit.messageHandlers.sfwb.postMessage({folder:1})'>Open Downloads Folder</button></h1>
-        <div id=list>\(rows())</div></body></html>
-        """
-    }
-}
-
 // MARK: panic shortcut
 
 struct Shortcut: Equatable {
@@ -581,6 +499,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     static let shared = SettingsController()
     let minPopup = NSPopUpButton()
     let subsBox = NSButton(checkboxWithTitle: "Keep subtitles* opaque", target: nil, action: nil)
+    let shareBox = NSButton(checkboxWithTitle: "Hide from screen sharing and recordings", target: nil, action: nil)
     let panic = PanicSettingsView()
     let adBox = NSButton(checkboxWithTitle: "Block ads, trackers and ad pop-ups", target: nil, action: nil)
     let adStatus = NSTextField(labelWithString: "")
@@ -605,10 +524,20 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         let subsNote = NSTextField(wrappingLabelWithString: "* " + OpaqueSubtitles.tip)
         subsNote.font = .systemFont(ofSize: 11)
         subsNote.textColor = .secondaryLabelColor
+        shareBox.target = self
+        shareBox.action = #selector(shareToggled)
+        let shareNote = NSTextField(wrappingLabelWithString: "Screen sharing, screenshots and recordings leave out the browser's windows, popovers and panels. "
+            + ScreenShare.note)
+        shareNote.font = .systemFont(ofSize: 11)
+        shareNote.textColor = .secondaryLabelColor
         let opacity = NSGridView(views: [[NSTextField(labelWithString: "Lowest opacity:"), minPopup],
                                          [NSGridCell.emptyContentView, hint],
                                          [NSGridCell.emptyContentView, subsBox],
                                          [NSGridCell.emptyContentView, subsNote],
+                                         [NSTextField(labelWithString: "Screen sharing:"), shareBox],
+                                         [NSGridCell.emptyContentView, shareNote],
+                                         [NSTextField(labelWithString: "Plugins:"),
+                                          NSButton(title: "Plugins…", target: self, action: #selector(openPlugins))],
                                          [NSTextField(labelWithString: "Bookmarks:"),
                                           NSButton(title: "Bookmark Manager…", target: self, action: #selector(openBookmarks))],
                                          [NSTextField(labelWithString: "Help:"),
@@ -617,6 +546,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         opacity.column(at: 0).width = PanicSettingsView.labelWidth
         opacity.rowSpacing = 6
         opacity.row(at: 4).topPadding = 6
+        opacity.row(at: 6).topPadding = 6
 
         adBox.target = self
         adBox.action = #selector(adToggled)
@@ -702,6 +632,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
             stack.topAnchor.constraint(equalTo: doc.topAnchor), stack.bottomAnchor.constraint(equalTo: doc.bottomAnchor),
             hint.widthAnchor.constraint(equalToConstant: 300),
             subsNote.widthAnchor.constraint(equalToConstant: 420),
+            shareNote.widthAnchor.constraint(equalToConstant: 420),
             head.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
             adNote.widthAnchor.constraint(equalToConstant: 500),
             dnsNote.widthAnchor.constraint(equalToConstant: 470),
@@ -711,6 +642,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbMinOpacity, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbAdBlock, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbVPN, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbScreenShare, object: nil)
         refresh()
         // Full height when it fits, else the screen's height; resizable up to the full height.
         let full = stack.fittingSize
@@ -724,6 +656,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func refresh() {
         minPopup.selectItem(withTag: Int((minOpacity * 100).rounded()))
         subsBox.state = OpaqueSubtitles.enabled ? .on : .off
+        shareBox.state = ScreenShare.hidden ? .on : .off
         adBox.state = AdBlock.enabled ? .on : .off
         dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
         vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
@@ -748,6 +681,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func reportProblem() { (NSApp.delegate as? AppDelegate)?.reportProblem(nil) }
     @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
     @objc func subsToggled() { OpaqueSubtitles.enabled = subsBox.state == .on }
+    @objc func shareToggled() { ScreenShare.hidden = shareBox.state == .on }
+    @objc func openPlugins() { (NSApp.delegate as? AppDelegate)?.showPlugins(nil) }
     func windowWillClose(_ n: Notification) { panic.siteChanged() }
     override func showWindow(_ sender: Any?) {
         window?.delegate = self
@@ -846,6 +781,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }()
     var pinButton: NSButton!
     var shieldButton: NSButton!
+    let pluginBar = PluginBar()
     let findBar = DragView()
     let findField = NSSearchField()
     let findStatus = NSTextField(labelWithString: "")
@@ -941,6 +877,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(Downloads.shared, name: "sfwb")
+        cfg.userContentController.add(Plugins.shared, name: "sfwbPlugins")
+        cfg.setURLSchemeHandler(InternalPages.shared, forURLScheme: "sfwb")
         LoginAutofill.install(in: cfg.userContentController)
         AdBlock.apply(to: cfg.userContentController, url: nil)
         WebRTCGuard.apply(to: cfg.userContentController)
@@ -1016,7 +954,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         let m = NSMenu()
         for (title, sel) in [("New Tab", #selector(newTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
                              ("History", #selector(showHistory)), ("Bookmark Manager", #selector(showBookmarks)),
-                             ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)),
+                             ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)), ("Plugins", #selector(showPlugins)),
                              ("Find on Page", #selector(showFind)), ("", nil),
                              ("Settings…", #selector(openSettings)), ("Report a Problem…", #selector(reportProblem))] as [(String, Selector?)] {
             guard let sel else { m.addItem(.separator()); continue }
@@ -1124,6 +1062,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         }
     }
     @objc func showDownloads() { showPage(downloadsURL, html: Downloads.shared.html()) }
+    @objc func showPlugins() { showPage(pluginsURL, html: Plugins.shared.html()) }
     @objc func refreshDownloads() {
         guard let rows = try? String(data: JSONEncoder().encode(Downloads.shared.rows()), encoding: .utf8) else { return }
         for v in tabs where v.url == downloadsURL {
@@ -1191,6 +1130,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                                         urlField,
                                         button("arrow.up.left.and.arrow.down.right", "Fill window with video (⇧⌘F)", #selector(toggleFill)),
                                         shieldButton,
+                                        pluginBar,
                                         button("circle.lefthalf.filled", "Opacity", #selector(toggleOpacity(_:))),
                                         pinButton])
         tools.spacing = 6
@@ -1326,7 +1266,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     func hideBar() {
         let editing = window?.firstResponder === urlField.currentEditor()
         // An open popover is anchored in the bar: hiding the bar would close it under the pointer.
-        if editing || popover.isShown || shieldPopover.isShown || bookmarkPopover?.isShown == true || FolderPanel.isOpen { return }
+        if editing || popover.isShown || shieldPopover.isShown || bookmarkPopover?.isShown == true || pluginBar.isShowing || FolderPanel.isOpen { return }
         NSAnimationContext.runAnimationGroup({ $0.duration = 0.15; bar.animator().alphaValue = 0 },
                                             completionHandler: { [weak self] in if self?.bar.alphaValue == 0 { self?.bar.isHidden = true } })
     }
@@ -1378,6 +1318,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     }
     /// Panic: every popover anchored in the bar closes at once, with no animation.
     func closePopovers() {
+        pluginBar.closeAll()
         for p in [popover, shieldPopover] + (bookmarkPopover.map { [$0] } ?? []) where p.isShown {
             let animates = p.animates
             p.animates = false
@@ -1515,6 +1456,8 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
+        // Magnet links: Fast Downloads opens them (when torrents are on); with the plugin off, WebKit keeps them.
+        if let u = action.request.url, u.scheme == "magnet", FastDownloads.shared.magnet(u) { decisionHandler(.cancel); return }
         // ⌘-click a link: open it in a background tab.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            let u = action.request.url, let i = tabs.firstIndex(of: webView) {
@@ -1537,7 +1480,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         Downloads.shared.track(download)
     }
     func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        Downloads.shared.track(download)
+        Downloads.shared.track(download, url: navigationResponse.response.url)
         // A tab opened only for this download has nothing to show: close it, as Safari does.
         if webView.backForwardList.currentItem == nil, tabs.count > 1, let i = tabs.firstIndex(of: webView) { closeTab(i) }
     }
@@ -1596,10 +1539,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         PanicHotkey.installHandler()
         NotificationCenter.default.addObserver(self, selector: #selector(updatePanicItem), name: .sfwbPanicPrefs, object: nil)
         // URLs passed at launch arrive via application(_:open:); restore the last session only if none did.
+        ScreenShare.install
+        Plugins.prepare()
         DNSProxy.shared.apply()
         // Pages open once the ad-blocking rules are in place, so the first page is covered too.
         // The VPN (when on) is connected first, so no page goes out without it; it gives up after a few seconds.
         VPN.shared.restart { AdBlock.start {
+            FastDownloads.shared.start()
             if self.controllers.isEmpty {
                 let urls = (defaults.stringArray(forKey: "lastTabs") ?? []).compactMap(URL.init(string:))
                 self.open(urls.isEmpty ? [URL(string: "https://www.google.com")!] : urls, selected: defaults.integer(forKey: "lastSelected"))
@@ -1610,7 +1556,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ n: Notification) { VPN.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VPN.shared.stop() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if panicked { togglePanic() }
         return true
@@ -1640,6 +1586,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     @objc func showSettings(_ s: Any?) { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
     @objc func reportProblem(_ s: Any?) { ReportController.show(page: current?.web.url) }
+    @objc func showPlugins(_ s: Any?) { if let c = current { c.showPlugins() } else { open([]); current?.showPlugins() } }
+    @objc func toggleScreenShare() { ScreenShare.hidden.toggle() }
     @objc func clearHistory() {
         let a = NSAlert()
         a.messageText = "Clear history?"
@@ -1678,6 +1626,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
         if item === panicItem { updatePanicItem() }
+        if item.action == #selector(toggleScreenShare) { item.state = ScreenShare.hidden ? .on : .off }
         return true
     }
 
@@ -1756,8 +1705,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         let up = String(UnicodeScalar(NSUpArrowFunctionKey)!), down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
         typealias B = BrowserController
         panicItem = item("Panic: Pause and Hide", #selector(togglePanic), "", target: self)
+        let hideItem = item("Hide from Screen Sharing", #selector(toggleScreenShare), "", target: self)
         sub(appName, [item("Settings…", #selector(showSettings(_:)), ",", target: self),
+                      item("Plugins…", #selector(showPlugins(_:)), "", target: self),
                       panicItem!,
+                      hideItem,
                       .separator(),
                       item("Hide \(appName)", #selector(NSApplication.hide(_:)), "h"),
                       item("Hide Others", #selector(NSApplication.hideOtherApplications(_:)), "h", [.command, .option]),

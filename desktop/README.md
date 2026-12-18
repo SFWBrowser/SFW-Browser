@@ -20,13 +20,17 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.4.2.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.4.2.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.5.0.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.5.0.AppImage (x64)
 ```
 
-Both first run `scripts/helpers.js`, which puts the VPN's helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
-WireGuard for Cloudflare WARP, ISC licence), built from source with Go, and Tor from the Tor Project's expert bundle,
-checked against pinned checksums. Building needs Go and an internet connection the first time.
+Both first run `scripts/helpers.js`, which puts the helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
+WireGuard for Cloudflare WARP, ISC licence), built from source with Go, Tor from the Tor Project's expert bundle, and
+aria2c 1.37.0 for the Fast Downloads plugin (GPL-2.0-or-later; on Windows the aria2 project's own build, on Linux the
+static build of [abcfy2/aria2-static-build](https://github.com/abcfy2/aria2-static-build), on macOS built from source for
+running from source), all checked against pinned checksums. `aria2c-LICENSE.txt` beside it holds its licence and where
+its source is. Building needs Go and an internet connection the first time. The plugins in `../plugins` go into the
+app's resources.
 
 Nothing is signed. The Windows installer builds on macOS and Linux too, and so does the AppImage on macOS.
 Windows SmartScreen warns about unsigned installers: click More info, then Run anyway.
@@ -39,6 +43,7 @@ npm run test:app     # runs the app through Playwright and checks it end to end
 npm run test:subs    # "Keep subtitles opaque" end to end, offline (local pages; every other host name is refused)
 npm run test:report  # Report a Problem end to end, offline, against a local stub of the report service
 npm run test:hardening  # permissions, the VPN holding pages, panic, session saving and accessibility fixes, offline
+npm run test:plugins # plugins and Fast Downloads end to end, offline (needs aria2c from npm run helpers); SHOTS=<folder> keeps screenshots
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 
@@ -55,14 +60,18 @@ encrypts their cookies and passwords with a test key.
 | `preload.js` | Runs in every frame: gives `sfwb://` pages their bridge, and gives websites `fill.js`, `login.js`, `adskip.js` and `subs.js` |
 | `adblock.js` | The ad blocker: Ghostery's engine with EasyList, EasyPrivacy, AdGuard Turkish and uBlock Origin's rules for YouTube |
 | `import.js` | Reads bookmarks, history, cookies and passwords from Chromium-based browsers and from Firefox and its forks |
-| `lib.js` | Address completion, the allow list check, password CSV, DNS choices, panic shortcut rules, the bookmarks tree |
-| `pages/` | The toolbar (with the bookmarks bar and the star), find bar, history, bookmark manager, downloads, settings and import pages, served as `sfwb://…` |
+| `lib.js` | Address completion, the allow list check, password CSV, DNS choices, panic shortcut rules, the bookmarks tree, plugin manifests and aria2's command line |
+| `plugins.js` | The plugin host (`../plugins/SPEC.md`): plugin folders, `plugins.json`, `sfwb-plugin://` pages and their `window.sfwb` |
+| `fast-downloads.js` | The Fast Downloads plugin's host side: downloads through aria2c over JSON-RPC, on the VPN's route |
+| `pages/` | The toolbar (with the bookmarks bar, the star and the plugins' icons), find bar, history, bookmark manager, downloads, plugins, settings and import pages, served as `sfwb://…` |
 
 Each window is a frameless `BaseWindow` holding one `WebContentsView` per tab, plus two more for the toolbar and the
 find bar, which are shown over the page. Only `sfwb://` pages can call the main process; websites can't open them.
 
 Data lives in the user data folder (`%APPDATA%\SFW Browser` on Windows, `~/.config/SFW Browser` on Linux):
-`settings.json`, `history.json`, `bookmarks.json`, `adblock-engine.bin`, and `passwords.bin`, which is encrypted with
+`settings.json`, `history.json`, `bookmarks.json`, `adblock-engine.bin`, `plugins.json` (plugins on or off, their settings
+and storage), `fast-downloads.json` and `aria2.session` (unfinished Fast Downloads, with the cookies they were started
+with), and `passwords.bin`, which is encrypted with
 the system's key store (DPAPI on Windows, the keyring on Linux). `bookmarks.json` is a tree whose root is the bookmarks
 bar (folders have `children`, order is the array order). The first start after an update from the old flat list puts
 bookmarks without a folder on the bar and turns folder paths such as `Chrome/Work` into nested folders, and keeps the
@@ -99,3 +108,9 @@ old file as `bookmarks-v1.json`.
   other apps don't open, except `mailto:`.
 - If the system won't take the panic shortcut, Settings says so, and the shortcut still works while the browser is in
   front.
+- A plugin's popup opens in a panel under the toolbar, dark like the toolbar. Settings > Plugins is "Plugins…" in the tab
+  bar menu, which also has "Hide from Screen Sharing and Recordings". On Linux that setting is greyed out: Linux has no
+  way for an app to keep its windows out of captures.
+- Fast Downloads runs aria2 only while the VPN's route is settled: through the VPN's local HTTP proxy when it's up (aria2
+  can't use SOCKS), direct when the VPN is off, and not at all while the VPN is on but down. Downloads from `blob:` and `data:`
+  addresses stay with the built-in downloader.

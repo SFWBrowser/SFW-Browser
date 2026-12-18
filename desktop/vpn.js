@@ -1,5 +1,6 @@
 // Built-in VPN for the browser's traffic only: Cloudflare WARP (free, no account) through the bundled wireproxy
-// (userspace WireGuard, ISC licence), or Tor through the bundled Tor. Both offer a local SOCKS5 proxy the browser uses.
+// (userspace WireGuard, ISC licence), or Tor through the bundled Tor. Both offer a local SOCKS5 proxy the browser uses,
+// and a local HTTP proxy (CONNECT) for helpers that can't speak SOCKS, such as aria2 for Fast Downloads.
 const { app } = require('electron');
 const { spawn } = require('child_process');
 const crypto = require('crypto');
@@ -22,7 +23,7 @@ const helper = name => {
   return fs.existsSync(p) ? p : null;
 };
 
-let child = null, port = 0, status = 'Off', down = false, stopping = false, onChange = () => {}, session = null, getMode = () => 'warp', getDNS = () => '1.1.1.1';
+let child = null, port = 0, httpPort = 0, status = 'Off', down = false, stopping = false, onChange = () => {}, session = null, getMode = () => 'warp', getDNS = () => '1.1.1.1';
 const dir = () => app.getPath('userData');
 const off = () => !MODES.some(m => m.id === getMode() && m.id !== 'off');
 
@@ -71,7 +72,7 @@ function launch(bin, args, onOutput) {
   p.on('exit', () => {
     if (stopping || child !== p) return;
     // The tunnel died on its own: hold the pages and try again shortly.
-    child = null; port = 0; down = true; status = 'Reconnecting… Pages wait until the VPN is back.'; apply(); onChange();
+    child = null; port = httpPort = 0; down = true; status = 'Reconnecting… Pages wait until the VPN is back.'; apply(); onChange();
     setTimeout(() => { if (!child && !off()) restart(); }, 3000);
   });
   child = p;
@@ -91,19 +92,19 @@ async function startWARP() {
   const host = acct.endpoint.split(':')[0];
   const tries = [...new Set([acct.endpoint, ...WARP_PORTS.map(n => `${host}:${n}`), ...WARP_HOSTS.map(h => `${h}:2408`)])];
   for (const endpoint of tries) {
-    const socks = await tryWARP(bin, acct, endpoint, g);
-    if (socks) {
+    const ports = await tryWARP(bin, acct, endpoint, g);
+    if (ports) {
       if (endpoint !== acct.endpoint) { acct.endpoint = endpoint; fs.writeFileSync(path.join(dir(), 'warp.json'), JSON.stringify(acct), { mode: 0o600 }); }
-      return socks;
+      return ports;
     }
   }
   throw new Error("Cloudflare WARP didn't answer (this network may block it).");
 }
 
 /** One endpoint: ready once a ping to 1.1.1.1 comes back through the tunnel (wireproxy's /readyz with CheckAlive;
- *  without CheckAlive it always says ready). Returns the SOCKS port, or 0 after 4 seconds. */
+ *  without CheckAlive it always says ready). Returns its SOCKS and HTTP ports, or null after 4 seconds. */
 async function tryWARP(bin, acct, endpoint, g) {
-  const socks = await freePort(), info = await freePort();
+  const socks = await freePort(), info = await freePort(), http = await freePort();
   superseded(g);
   const conf = path.join(dir(), 'warp.conf');
   fs.writeFileSync(conf, [
@@ -111,16 +112,17 @@ async function tryWARP(bin, acct, endpoint, g) {
     `DNS = ${getDNS()}`, 'MTU = 1280', 'CheckAlive = 1.1.1.1', 'CheckAliveInterval = 3', '',
     '[Peer]', `PublicKey = ${acct.peerKey}`, 'AllowedIPs = 0.0.0.0/0, ::/0', `Endpoint = ${endpoint}`, 'PersistentKeepalive = 25', '',
     '[Socks5]', `BindAddress = 127.0.0.1:${socks}`, '',
+    '[http]', `BindAddress = 127.0.0.1:${http}`, '',
   ].join('\n'), { mode: 0o600 });
   superseded(g);
   const p = launch(bin, ['-s', '-c', conf, '-i', `127.0.0.1:${info}`]);
   for (const end = Date.now() + 4000; Date.now() < end;) {
     if (p.exitCode !== null || p.failed) throw new Error('the tunnel stopped.');
-    if (await get(`http://127.0.0.1:${info}/readyz`) === 200) { watch(p, info); return socks; }
+    if (await get(`http://127.0.0.1:${info}/readyz`) === 200) { watch(p, info); return { socks, http }; }
     await sleep(250);
   }
   await stop();
-  return 0;
+  return null;
 }
 
 /** While connected: when pings through the tunnel stop for about 30 seconds, connect again. */
@@ -137,19 +139,19 @@ async function startTor() {
   const bin = helper('tor');
   if (!bin) throw new Error('the Tor component is missing.');
   const g = generation;
-  const socks = await freePort();
+  const socks = await freePort(), http = await freePort();
   superseded(g);
   const data = path.join(dir(), 'Tor');
   fs.mkdirSync(data, { recursive: true, mode: 0o700 });
   let ready = false, tail = '';
-  const p = launch(bin, ['--SocksPort', `127.0.0.1:${socks}`, '--DataDirectory', data, '--ClientOnly', '1',
+  const p = launch(bin, ['--SocksPort', `127.0.0.1:${socks}`, '--HTTPTunnelPort', `127.0.0.1:${http}`, '--DataDirectory', data, '--ClientOnly', '1',
     '--Log', 'notice stdout', '--AvoidDiskWrites', '1',
     '__OwningControllerProcess', String(process.pid)],   // Tor exits by itself if the browser is killed
     d => { tail = (tail + d).slice(-4096); if (tail.includes('Bootstrapped 100%')) ready = true; });
   // Ready when Tor reports "Bootstrapped 100%"; the first start builds its circuits, so allow a minute.
   for (const end = Date.now() + 60000; Date.now() < end;) {
     if (p.exitCode !== null || p.failed) throw new Error('Tor stopped.');
-    if (ready) return socks;
+    if (ready) return { socks, http };
     await sleep(500);
   }
   throw new Error("Tor couldn't connect (it may be blocked on this network).");
@@ -169,7 +171,7 @@ function apply() {
 function stop() {
   stopping = true;
   const p = child;
-  child = null; port = 0;
+  child = null; port = httpPort = 0;
   if (!p || p.exitCode !== null || p.failed) return Promise.resolve();
   const gone = new Promise(r => { p.once('exit', r); setTimeout(r, 3000); });
   try { p.kill(); } catch {}
@@ -189,7 +191,8 @@ async function restart() {
   try {
     const p = mode === 'tor' ? await startTor() : await startWARP();
     if (g !== generation) return;
-    port = p;
+    port = p.socks;
+    httpPort = p.http;
     down = false;
     status = mode === 'tor' ? 'Connected through Tor' : 'Connected through Cloudflare WARP';
   } catch (e) {
@@ -210,4 +213,5 @@ function hold(s, opts) {
 }
 
 /** down: the VPN is on but its tunnel isn't up (it failed, or dropped and is reconnecting), so pages are held. */
-module.exports = { MODES, hold, restart, stop, status: () => status, running: () => port !== 0, down: () => down };
+/** httpPort: the tunnel's local HTTP proxy while it is up, else 0; off: whether the VPN is turned off. */
+module.exports = { MODES, hold, restart, stop, status: () => status, running: () => port !== 0, down: () => down, httpPort: () => httpPort, off, helper };

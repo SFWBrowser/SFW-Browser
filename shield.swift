@@ -1,10 +1,10 @@
-// The shield's panel: ad blocker, VPN and secure DNS at hand, opened from the toolbar shield.
+// The shield's panel: ad blocker, VPN, secure DNS and hiding from screen sharing at hand, opened from the toolbar shield.
 // It grows out of the shield (NSPopover), then its rows drop in one after another.
 import AppKit
 import QuartzCore
 
 final class ShieldPanel: NSViewController {
-    private let adSwitch = NSSwitch(), siteSwitch = NSSwitch()
+    private let adSwitch = NSSwitch(), siteSwitch = NSSwitch(), shareSwitch = NSSwitch()
     private let siteLabel = NSTextField(labelWithString: "")
     private let adStatus = NSTextField(labelWithString: "")
     private let vpnPopup = NSPopUpButton(), dnsPopup = NSPopUpButton()
@@ -63,24 +63,26 @@ final class ShieldPanel: NSViewController {
 
         rows = [caption("Ad blocker"), row("Block ads", adSwitch, #selector(adToggled)), siteRow, adStatus,
                 caption("VPN"), vpnPopup, vpnStatus,
-                caption("Secure DNS"), dnsPopup, more]
+                caption("Secure DNS"), dnsPopup,
+                caption("Screen sharing"), row("Hide from screen sharing", shareSwitch, #selector(shareToggled)), more]
         let stack = NSStackView(views: rows)
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 6
-        for v in [rows[1], siteRow, vpnPopup, dnsPopup, vpnStatus] {
+        for v in [rows[1], siteRow, vpnPopup, dnsPopup, vpnStatus, rows[10]] {
             v.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -32).isActive = true
         }
-        for c in [rows[4], rows[7]] { stack.setCustomSpacing(4, after: c) }
+        for c in [rows[4], rows[7], rows[9]] { stack.setCustomSpacing(4, after: c) }
         stack.setCustomSpacing(16, after: adStatus)
         stack.setCustomSpacing(16, after: vpnStatus)
-        stack.setCustomSpacing(12, after: dnsPopup)
+        stack.setCustomSpacing(16, after: dnsPopup)
+        stack.setCustomSpacing(12, after: rows[10])
         stack.edgeInsets = NSEdgeInsets(top: 14, left: 16, bottom: 12, right: 16)
         stack.widthAnchor.constraint(equalToConstant: 300).isActive = true
         stack.wantsLayer = true
         Brand.deepenNotes(in: stack)   // the captions and status lines: 4.5:1 or more in light and dark
         view = stack
-        for n in [Notification.Name.sfwbAdBlock, .sfwbVPN] {
+        for n in [Notification.Name.sfwbAdBlock, .sfwbVPN, .sfwbScreenShare] {
             NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: n, object: nil)
         }
     }
@@ -88,7 +90,11 @@ final class ShieldPanel: NSViewController {
     override func viewWillAppear() {
         super.viewWillAppear()
         refresh()
-        // Rows drop in one after another, as the popover grows out of the shield; not with Reduce Motion.
+        ShieldPanel.dropIn(rows)
+    }
+
+    /// Rows drop in one after another, as the popover grows out of its button; not with Reduce Motion. Plugin popups too.
+    static func dropIn(_ rows: [NSView]) {
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion { return }
         for (i, r) in rows.enumerated() {
             r.wantsLayer = true
@@ -123,6 +129,7 @@ final class ShieldPanel: NSViewController {
         vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
         vpnStatus.stringValue = VPN.shared.status
         dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
+        shareSwitch.state = ScreenShare.hidden ? .on : .off
         vpnPopup.isEnabled = NetworkRoute.supported
         dnsPopup.isEnabled = NetworkRoute.supported
         if !NetworkRoute.supported { vpnStatus.stringValue = NetworkRoute.needs }
@@ -130,6 +137,7 @@ final class ShieldPanel: NSViewController {
 
     @objc func adToggled() { AdBlock.enabled = adSwitch.state == .on }
     @objc func siteToggled() { toggleSite() }
+    @objc func shareToggled() { ScreenShare.hidden = shareSwitch.state == .on }
     @objc func vpnChanged() { VPN.shared.mode = VPNMode.allCases[vpnPopup.indexOfSelectedItem] }
     @objc func dnsChanged() { DNSChoice.current = DNSChoice.all[dnsPopup.indexOfSelectedItem] }
     @objc func openSettings() {

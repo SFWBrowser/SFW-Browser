@@ -1,11 +1,24 @@
 // Runs in every frame of every view, before the page's own scripts.
-// The browser's own sfwb:// pages get a bridge to the main process; websites get the fill-window, login, ad-skip and
+// The browser's own sfwb:// pages get a bridge to the main process, plugin popups (sfwb-plugin://) the plugin API; websites get the fill-window, login, ad-skip and
 // subtitle scripts.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const LOGIN_WORLD = 1001;   // a separate script world: the page can't see or call anything in it
 
-if (location.protocol === 'sfwb:') {
+if (location.protocol === 'sfwb-plugin:') {
+  // A plugin's popup: only the plugin API of plugins/SPEC.md. The main process tells plugins apart by the frame's address.
+  const ask = (op, ...a) => ipcRenderer.invoke('sfwb-plugin', op, ...a);
+  contextBridge.exposeInMainWorld('sfwb', {
+    storage: { get: key => ask('storage.get', key), set: (key, value) => ask('storage.set', key, value) },
+    settings: { get: () => ask('settings.get') },
+    on: (event, fn) => ipcRenderer.on('sfwb-plugin:event', (_e, name, data) => { if (name === event) fn(data); }),
+    call: (name, args) => ask('call', name, args),
+  });
+  // It sits on the toolbar's dark panel whatever the system's appearance, so it is drawn dark (and its frame stays clear).
+  webFrame.insertCSS(':root { color-scheme: dark !important; }');
+  // Escape closes the popup, as it closes the toolbar's other panels.
+  addEventListener('keydown', e => { if (e.key === 'Escape') ask('close'); });
+} else if (location.protocol === 'sfwb:') {
   contextBridge.exposeInMainWorld('sfwb', {
     invoke: (cmd, ...args) => ipcRenderer.invoke('sfwb', cmd, ...args),
     on: (channel, cb) => ipcRenderer.on('sfwb:' + channel, (_e, ...args) => cb(...args)),

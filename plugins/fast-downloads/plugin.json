@@ -1,0 +1,20 @@
+{
+  "id": "fast-downloads",
+  "name": "Fast Downloads",
+  "version": "1.0.0",
+  "description": "Splits downloads into parts, resumes them and, if you turn it on, opens magnet links and torrents.",
+  "author": "SFW Browser",
+  "official": true,
+  "defaultEnabled": true,
+  "icon": "icon.svg",
+  "popup": "popup.html",
+  "permissions": ["downloads", "helper"],
+  "settings": [
+    { "key": "split", "type": "number", "label": "Parts per download", "default": 8, "min": 1, "max": 16 },
+    { "key": "torrents", "type": "boolean", "label": "Open magnet links and torrents", "default": false,
+      "warning": "Torrent peers connect directly, not through the VPN, so they see your real address. Many work networks also flag torrent traffic." }
+  ],
+  "helpers": {
+    "aria2c": { "mac": "aria2c", "win": "aria2c.exe", "linux": "aria2c" }
+  }
+}

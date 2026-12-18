@@ -10,9 +10,12 @@ const lib = require('./lib');
 const importer = require('./import');
 const adblock = require('./adblock');
 const vpn = require('./vpn');
+const plugins = require('./plugins');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
-protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true } }]);
+if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
+protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true } },
+  { scheme: 'sfwb-plugin', privileges: { standard: true, secure: true } }]);   // plugin popups, one origin per plugin
 // Look like Chrome: some sites treat unknown browsers worse.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|SFWBrowser|sfw-browser)\/\S+/g, '');
 
@@ -32,7 +35,11 @@ app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable
 // Sites get no camera, microphone, location, notifications, clipboard reading and so on, and no prompts for them; only
 // fullscreen and clipboard writes. Links to other apps (zoommtg:, ms-settings: and the like) don't open, mailto: does.
 function guardPermissions(s) {
-  s.setPermissionRequestHandler((_wc, permission, cb, details) => cb(lib.permissionAllowed(permission, details)));
+  s.setPermissionRequestHandler((_wc, permission, cb, details) => {
+    // Magnet links go to Fast Downloads when it's on and torrents are allowed; otherwise they do nothing.
+    if (permission === 'openExternal' && /^magnet:/i.test(details.externalURL || '')) plugins.official('fast-downloads')?.magnet(details.externalURL);
+    cb(lib.permissionAllowed(permission, details));
+  });
   s.setPermissionCheckHandler((_wc, permission) => lib.permissionAllowed(permission));
 }
 app.on('session-created', guardPermissions);
@@ -150,22 +157,37 @@ function downloadsChanged() {
     for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://downloads')) wc.send('sfwb:downloads', downloadList());
   }, 300);
 }
-const downloadList = () => downloads.map(d => ({ name: d.name, state: d.state, progress: d.total ? d.received / d.total : 0 }));
-function uniquePath(dir, name) {
+// Fast Downloads' states, as the Downloads page shows them, and what can be done with each.
+const FAST_STATES = { active: 'Downloading', waiting: 'Queued', paused: 'Paused', held: 'Waiting for the VPN', complete: 'Done', error: 'Failed' };
+const FAST_ACTIONS = { active: ['pause', 'cancel'], waiting: ['pause', 'cancel'], held: ['pause', 'cancel'], paused: ['resume', 'cancel'], error: ['resume', 'cancel'], complete: [] };
+/** The built-in downloads and Fast Downloads' together, oldest first. Each has a key the page sends back. */
+const downloadList = () => [
+  ...downloads.map((d, i) => ({ key: 'b' + i, name: d.name, state: d.state, progress: d.total ? d.received / d.total : 0, speed: 0, actions: [], started: d.started })),
+  ...(plugins.official('fast-downloads')?.list().downloads || []).map(d => ({ key: 'f' + d.id, name: d.name,
+    state: d.state === 'error' && d.error ? `Failed: ${d.error}` : FAST_STATES[d.state] || d.state, progress: d.total ? d.done / d.total : 0,
+    speed: d.speed, actions: FAST_ACTIONS[d.state] || [], started: d.started })),
+].sort((a, b) => a.started - b.started);
+/** A free file name in dir: "name (1).ext" and so on. `taken`: names already promised to downloads not on disk yet. */
+function uniquePath(dir, name, taken = () => false) {
   const ext = path.extname(name), base = path.basename(name, ext);
   let p = path.join(dir, name);
-  for (let n = 1; fs.existsSync(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
+  for (let n = 1; fs.existsSync(p) || taken(p); n++) p = path.join(dir, `${base} (${n})${ext}`);
   return p;
 }
-function onDownload(_e, item, wc) {
+function onDownload(e, item, wc) {
+  // Fast Downloads, when it's on, takes the download; the built-in one is cancelled before it writes anything.
+  if (plugins.official('fast-downloads')?.take(item, wc)) { e.preventDefault(); closeDownloadTab(wc); downloadsChanged(); return; }
   const dest = uniquePath(app.getPath('downloads'), item.getFilename());
   item.setSavePath(dest);
-  const d = { name: path.basename(dest), path: dest, state: 'Downloading', received: 0, total: item.getTotalBytes() };
+  const d = { name: path.basename(dest), path: dest, state: 'Downloading', received: 0, total: item.getTotalBytes(), started: Date.now() };
   downloads.push(d);
   item.on('updated', () => { d.received = item.getReceivedBytes(); d.total = item.getTotalBytes(); downloadsChanged(); });
   item.once('done', (_, state) => { d.state = { completed: 'Done', cancelled: 'Cancelled' }[state] || 'Failed'; downloadsChanged(); });
   downloadsChanged();
-  // A tab opened only for this download has nothing to show: close it.
+  closeDownloadTab(wc);
+}
+/** A tab opened only for a download has nothing to show: close it. */
+function closeDownloadTab(wc) {
   const w = owner.get(wc);
   if (w && w.tabs.length > 1 && ['', 'about:blank'].includes(wc.getURL())) {
     const t = w.tabs.find(t => t.webContents === wc);
@@ -202,6 +224,7 @@ class Win {
   constructor(urls, selected = 0) {
     const bounds = lastWin && wins.size ? { ...lastWin.win.getBounds(), x: lastWin.win.getBounds().x + 24, y: lastWin.win.getBounds().y + 24 } : savedBounds();
     this.win = new BaseWindow({ ...bounds, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
+    this.win.setContentProtection(!!S.hideFromCapture);
     this.tabs = [];
     this.current = 0;
     this.barShown = false;
@@ -274,7 +297,7 @@ class Win {
     wc.on('did-start-navigation', e => { if (e.isMainFrame && !e.isSameDocument) wc.failedLoad = null; });
     // target=_blank and window.open: a new tab next to this one; Ctrl+click and middle-click: in the background.
     // Websites can't open the browser's own pages.
-    const internal = u => u.startsWith('sfwb:') && !wc.getURL().startsWith('sfwb:');
+    const internal = u => /^sfwb(-plugin)?:/.test(u) && !wc.getURL().startsWith('sfwb:');
     wc.setWindowOpenHandler(({ url, disposition }) => {
       if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1);
       return { action: 'deny' };
@@ -367,6 +390,7 @@ class Win {
         : `Ads are allowed on ${site || 'this site'}.`) + ' Click for the ad blocker, VPN and DNS.' },
       opacity: this.win.getOpacity(), minOpacity: S.minOpacity ?? 0.5, onTop: this.win.isAlwaysOnTop(),
       bookmarksBar: barShown(), canBookmark: webURL(url), bookmarked: !!bookmarkFor(url),
+      plugins: plugins.toolbar(), hideFromCapture: !!S.hideFromCapture,
     });
     this.pushTabs();
   }
@@ -386,6 +410,10 @@ class Win {
       { label: 'Import Passwords from CSV…', click: () => importCSV(this.win) },
       { label: 'Export Passwords to CSV…', click: () => exportCSV(this.win) },
       { type: 'separator' },
+      // Linux has no way to keep a window out of captures: shown, but off and greyed out.
+      { label: 'Hide from Screen Sharing and Recordings', type: 'checkbox', checked: !!S.hideFromCapture, enabled: process.platform !== 'linux', click: () => setHideFromCapture(!S.hideFromCapture) },
+      { type: 'separator' },
+      { label: 'Plugins…', click: () => this.showPage('plugins') },
       { label: 'Settings…', click: () => openSettings(false) },
       { label: 'Report a Problem…', click: () => openReport(this) },
     ];
@@ -763,9 +791,9 @@ function togglePanic() {
     lastWin?.win.focus();
     return;
   }
-  for (const w of wins) w.hideSubs();   // first, before anything else moves
+  for (const w of wins) { w.hideSubs(); w.bar.webContents.send('sfwb:pageClick'); }   // first, before anything else moves; closes the popovers and plugin popups
   const action = S.panicAction || 'minimize';
-  if (action === 'quit') { try { vpn.stop(); for (const w of wins) w.saveSession(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
+  if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
   for (const w of wins) {
     for (const t of w.tabs) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
@@ -955,7 +983,14 @@ const SETTABLE = {
   vpn: () => vpn.restart(),
   panicAction: prepareCovers, coverKind: prepareCovers, coverSite: prepareCovers, keepReady: prepareCovers,
   opaqueSubs: () => { for (const w of wins) w.updateSubs(); },
+  hideFromCapture: applyCapture,
 };
+/** Hide from screen sharing and recordings: every window the browser has open, and (see app.whenReady) every new one. */
+function applyCapture() {
+  for (const w of BaseWindow.getAllWindows()) w.setContentProtection(!!S.hideFromCapture);
+  adChanged();   // the toolbars' and Settings' switches
+}
+function setHideFromCapture(on) { S.hideFromCapture = !!on; dirty('settings'); applyCapture(); }
 function prepareCovers() { for (const w of wins) w.prepareCover(); }
 
 const api = {
@@ -1014,7 +1049,20 @@ const api = {
   toggleBookmarksBar: ({ w }) => { toggleBookmarksBar(); w.showBar(); },
   openBookmarkManager: ({ w }) => { w.showPage('bookmarks'); w.win.focus(); },
   downloads: () => downloadList(),
-  reveal: (_, i) => downloads[i] && shell.showItemInFolder(downloads[i].path),
+  reveal: (_, key) => {
+    const k = String(key), fast = plugins.official('fast-downloads');
+    if (k[0] === 'b' && downloads[k.slice(1)]) shell.showItemInFolder(downloads[k.slice(1)].path);
+    else if (k[0] === 'f' && fast) fast.calls.reveal({ id: k.slice(1) });
+  },
+  downloadAction: async (_, key, action) => {
+    const k = String(key), fast = plugins.official('fast-downloads');
+    if (k[0] === 'f' && fast && ['pause', 'resume', 'cancel'].includes(action)) await fast.calls[action]({ id: k.slice(1) });
+  },
+  // plugins
+  plugins: () => plugins.list(),
+  pluginEnable: (_, id, on) => plugins.setEnabled(String(id), !!on),
+  pluginSet: (_, id, key, value) => plugins.set(String(id), String(key), value),
+  openPlugins: ({ w }) => { w.showPage('plugins'); w.win.focus(); },
   openDownloads: () => shell.openPath(app.getPath('downloads')),
   // settings
   settings: () => ({
@@ -1023,7 +1071,7 @@ const api = {
     vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(), vpnDown: vpn.down(),
     panicShortcut: S.panicShortcut || '', panicOK: panicRegistered || !S.panicShortcut,
     panicAction: S.panicAction || 'minimize', coverKind: S.coverKind || 'google', coverSite: S.coverSite || '', coverFile: S.coverFile || '',
-    keepReady: S.keepReady ?? true, platform: process.platform,
+    keepReady: S.keepReady ?? true, platform: process.platform, hideFromCapture: !!S.hideFromCapture,
   }),
   set: (_, key, value) => {
     if (!(key in SETTABLE)) throw new Error('unknown setting');
@@ -1160,6 +1208,8 @@ else {
       { label: 'Bookmark Manager', accelerator: 'Ctrl+Shift+O', registerAccelerator: false, click: () => lastWin?.showPage('bookmarks') },
     ] }]) : null);
     protocol.handle('sfwb', servePage);
+    protocol.handle('sfwb-plugin', req => plugins.serve(req));
+    app.on('browser-window-created', (_e, b) => b.setContentProtection(!!S.hideFromCapture));   // Settings, Import, subtitles
     applyDNS();
     guardPermissions(session.defaultSession);
     session.defaultSession.on('will-download', onDownload);
@@ -1168,7 +1218,14 @@ else {
     await vpn.hold(session.defaultSession, {
       mode: () => S.vpn || 'warp',
       dns: () => (lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard'))?.addresses || ['1.1.1.1'])[0] || '1.1.1.1',
-      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') reloadFailed(); },
+      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') reloadFailed(); plugins.routeChanged(); },
+    });
+    plugins.init({
+      helper: name => vpn.helper(name), write: writeFileSafe, uniquePath, downloadsChanged,
+      route: () => lib.helperRoute(vpn.off(), vpn.httpPort(), S.vpn || 'warp'),
+      isToolbar: wc => [...wins].some(w => w.bar.webContents === wc),
+      closePopup: wc => wc.send('sfwb:closePlugin'),
+      pluginsChanged: () => { for (const w of wins) w.pushState(); downloadsChanged(); },
     });
     const online = vpn.restart();
     adblock.start(session.defaultSession, {
@@ -1188,6 +1245,7 @@ else {
   });
   app.on('window-all-closed', () => app.quit());
   app.on('will-quit', () => {
+    plugins.stopAll();
     vpn.stop();
     for (const w of wins) w.saveSession();
     globalShortcut.unregisterAll();
@@ -1196,4 +1254,4 @@ else {
 }
 
 // For the end-to-end test, which can't press a global shortcut.
-module.exports = { togglePanic, bars: () => [...wins].map(w => w.bar), wins: () => [...wins], panicked: () => panicked };
+module.exports = { togglePanic, bars: () => [...wins].map(w => w.bar), wins: () => [...wins], panicked: () => panicked, plugins };

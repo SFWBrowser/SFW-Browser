@@ -26,6 +26,8 @@
       <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p>
       <label id="opaqueSubsRow"><input type="checkbox" id="opaqueSubs" aria-describedby="subsNote"> Keep subtitles* opaque</label>
       <p class="note" id="subsNote">* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque.</p></div>
+    <span class="label">Plugins:</span>
+    <div><button id="plugins">Plugins…</button></div>
     <span class="label">Help:</span>
     <div><button id="report">Report a Problem…</button></div>
   </div>
@@ -40,6 +42,9 @@
     AdGuard Turkish filter lists, refreshed every few days.</p>
   <p class="note" id="allowed"></p>
   <button id="clearAllowed">Block Everywhere Again</button>
+  <label style="margin-top: 14px"><input type="checkbox" id="hideFromCapture" aria-describedby="captureNote"> Hide from screen sharing and recordings</label>
+  <p class="note" id="captureNote">The browser's windows don't appear in screen sharing, screenshots or recordings. Some apps capture the
+    screen in a way that still shows them.</p>
   <div class="grid" style="margin-top: 14px">
     <span class="label" id="vpnLabel">VPN:</span>
     <div><select id="vpn" aria-labelledby="vpnLabel"></select>
@@ -112,6 +117,8 @@ $('vpn').onchange = e => set('vpn', e.target.value);
 $('vpnRetry').onclick = () => call('vpnRetry');
 $('bookmarks').onclick = () => call('openBookmarkManager');
 $('report').onclick = () => call('openReport');
+$('plugins').onclick = () => call('openPlugins');
+$('hideFromCapture').onchange = e => set('hideFromCapture', e.target.checked);
 $('openImport').onclick = () => call('openImport');
 $('importCSV').onclick = () => call('importCSV');
 $('exportCSV').onclick = () => call('exportCSV');
@@ -121,6 +128,10 @@ async function load() {
   s = await call('settings');
   $('minOpacity').value = String(s.minOpacity);
   $('opaqueSubs').checked = s.opaqueSubs;
+  $('hideFromCapture').checked = s.hideFromCapture;
+  // Linux has no way for an app to keep its windows out of captures.
+  $('hideFromCapture').disabled = s.platform === 'linux';
+  if (s.platform === 'linux') $('captureNote').textContent = "Linux doesn't let apps keep their windows out of screen sharing and recordings.";
   $('adblock').checked = s.adblock;
   const when = s.adUpdated ? `, updated ${new Date(s.adUpdated).toLocaleString()}` : '';
   $('adStatus').textContent = s.adStatus + (s.adStatus === 'Up to date' ? when : '');

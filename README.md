@@ -85,6 +85,15 @@ load.
   folder tree, search and renaming.
 - **Report a problem.** From the tab bar's right-click menu or Settings: write what went wrong, add an email if you
   want a reply, and it reaches us. Afterwards you can also open a GitHub issue already filled in with the same text.
+- **Plugins.** The Plugins page (in Settings, the tab bar's menu, and SFW Browser › Plugins… on macOS) lists them
+  with an on/off switch and their settings; an enabled plugin with a panel gets an icon next to the shield. Version 1
+  ships **Fast Downloads**, on by default: downloads are split into up to 16 parts, can be paused and resumed (also
+  after quitting) and go through the VPN like pages; while the VPN is connecting they wait. Magnet links and torrents
+  are off until you turn them on: torrent peers connect directly, not through the VPN, so they see your real address,
+  and torrents never run over Tor. Turn the plugin off and the browser's own downloader takes over again.
+- **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
+  screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
+  screen in a way that still shows the window; Linux has no way to do this.
 - **Tabs, history, downloads and find on page**, with Chrome's shortcuts.
 
 ## Screens
@@ -179,6 +188,11 @@ The VPN uses [wireproxy](https://github.com/whyvl/wireproxy) (ISC licence), buil
 [Tor](https://www.torproject.org) from the Tor Project's expert bundle, checked against pinned checksums. Both ship
 inside the app with their licences.
 
+Fast Downloads uses [aria2](https://github.com/aria2/aria2) (GPL-2.0-or-later) as a separate program inside the app,
+with the GPL text and a link to its source. Windows uses the official release, Linux a pinned static build, and on
+macOS `build.sh` builds it from the pinned release tarball with Apple's TLS (about a minute per architecture the
+first time, then cached). All are checked against pinned SHA-256 checksums.
+
 ## Tests
 
 ```sh
@@ -187,9 +201,10 @@ tests/run-filters-test.sh      # filter-list converter
 tests/run-bookmarks-test.sh    # bookmark tree: migration, order, moves, import
 tests/run-subtitles-test.sh    # opaque subtitles: coordinates, parsing, drawing
 tests/run-report-test.sh       # Report a Problem: GitHub link, JSON, sending to a local stub
+tests/run-plugins-test.sh      # plugins, Fast Downloads and screen-share hiding, offline (./build.sh first)
 tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
 tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
-cd desktop && npm test && npm run test:app && npm run test:subs && node test/vpn.e2e.js
+cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:plugins && node test/vpn.e2e.js
 ```
 
 ## Known limitations
@@ -201,8 +216,8 @@ cd desktop && npm test && npm run test:app && npm run test:subs && node test/vpn
   namespaces).
 - Chrome 127 and later lock cookies on Windows so that only Chrome can read them; after importing, sign in again
   on those sites. Passwords usually still come across.
-- WARP is Cloudflare's free service and some networks block it. The browser then falls back to secure DNS and says
-  so in Settings; Tor is the other choice.
+- WARP is Cloudflare's free service and some networks block it. Pages then wait and Settings says so; pick Tor, or
+  Off to browse without the VPN.
 
 Something wrong? [Open an issue](https://github.com/SFWBrowser/SFW-Browser/issues).
 

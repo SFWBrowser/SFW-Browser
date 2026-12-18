@@ -288,9 +288,80 @@ function reportError(status, error, timedOut) {
   return `The report service had a problem (error ${status}).`;
 }
 
+// MARK: plugins (../plugins/SPEC.md)
+
+const PLUGIN_ID = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const PLUGIN_FILE = /^(?!.*\.\.)[\w.-]+(\/[\w.-]+)*$/;   // a relative path inside the plugin's folder
+/** What plugins that aren't official may use (version 1). */
+const PLUGIN_PERMISSIONS = ['storage', 'activeTab'];
+
+/** A plugin.json read from folder `folder`, cleaned up; null when it can't be used. `official` says whether the host has
+ *  native code for this id: only then does "official": true count, and only then may it have helpers and downloads. */
+function pluginManifest(m, folder, official) {
+  if (!m || typeof m !== 'object' || m.id !== folder || !PLUGIN_ID.test(folder) || typeof m.name !== 'string' || !m.name.trim()) return null;
+  const isOfficial = m.official === true && !!official;
+  const file = f => typeof f === 'string' && PLUGIN_FILE.test(f) ? f : null;
+  const settings = (Array.isArray(m.settings) ? m.settings : []).filter(d => d && typeof d.key === 'string' && typeof d.label === 'string'
+    && (d.type === 'boolean' || (d.type === 'number' && Number.isFinite(d.default))));
+  const permissions = (Array.isArray(m.permissions) ? m.permissions : []).filter(p => typeof p === 'string' && (isOfficial || PLUGIN_PERMISSIONS.includes(p)));
+  return {
+    id: m.id, name: m.name.trim(), version: String(m.version || ''), description: String(m.description || ''), author: String(m.author || ''),
+    official: isOfficial, defaultEnabled: m.defaultEnabled === true, icon: file(m.icon), popup: file(m.popup), permissions, settings,
+    helpers: isOfficial && m.helpers && typeof m.helpers === 'object' ? m.helpers : {},
+  };
+}
+
+/** A setting's value: the saved one when it fits its definition, else the default; numbers kept within min and max. */
+function pluginSettingValue(d, v) {
+  if (d.type === 'boolean') return typeof v === 'boolean' ? v : d.default === true;
+  const n = typeof v === 'number' && Number.isFinite(v) ? v : d.default;
+  return Math.min(d.max ?? Infinity, Math.max(d.min ?? -Infinity, n));
+}
+/** A plugin's settings, from what plugins.json saved for it. */
+const pluginSettings = (m, saved) => Object.fromEntries(m.settings.map(d => [d.key, pluginSettingValue(d, saved?.[d.key])]));
+/** Whether a plugin is on: as saved, else its default. */
+const pluginEnabled = (m, entry) => typeof entry?.enabled === 'boolean' ? entry.enabled : m.defaultEnabled;
+
+/** The route a helper's traffic takes, the same as the pages': with the VPN on and up, through its local HTTP proxy;
+ *  on but not up, held (no transfers until it is); off, direct. `tor`: the VPN is Tor (torrents never run over it). */
+function helperRoute(vpnOff, httpPort, mode) {
+  if (vpnOff) return { hold: false, proxy: null, tor: false };
+  return { hold: !httpPort, proxy: httpPort ? `http://127.0.0.1:${httpPort}` : null, tor: mode === 'tor' };
+}
+
+/** aria2c's command line for Fast Downloads: JSON-RPC on 127.0.0.1 only, with a secret; every download added paused
+ *  (the host starts the ones that should run); torrents only when allowed. */
+function aria2Args({ port, secret, dir, session, resume, split, proxy, torrents, pid, caBundle }) {
+  const a = ['--enable-rpc=true', '--rpc-listen-all=false', `--rpc-listen-port=${port}`, `--rpc-secret=${secret}`,
+    `--dir=${dir}`, '--continue=true', `--split=${split}`, `--max-connection-per-server=${Math.min(16, split)}`, '--min-split-size=1M',
+    '--file-allocation=none', '--auto-file-renaming=false', '--allow-overwrite=false', '--pause=true',
+    `--save-session=${session}`, '--save-session-interval=1', '--quiet=true', '--seed-time=0', `--stop-with-process=${pid}`,
+    `--follow-torrent=${!!torrents}`, `--enable-dht=${!!torrents}`, `--enable-dht6=${!!torrents}`, `--enable-peer-exchange=${!!torrents}`,
+    '--bt-enable-lpd=false'];
+  if (resume) a.push(`--input-file=${session}`);
+  if (proxy) a.push(`--all-proxy=${proxy}`, '--proxy-method=tunnel');
+  if (caBundle) a.push(`--ca-certificate=${caBundle}`);
+  return a;
+}
+
+/** aria2 writes its global options into every download in the session file. Those that depend on the moment (the
+ *  VPN's proxy, whose port changes each time it connects; retries; torrents) are taken out before it's loaded again, so
+ *  restored downloads get the current ones. */
+const ARIA2_SESSION_DROP = new Set(['all-proxy', 'all-proxy-user', 'all-proxy-passwd', 'http-proxy', 'https-proxy', 'ftp-proxy', 'no-proxy',
+  'proxy-method', 'max-tries', 'retry-wait', 'follow-torrent']);
+const aria2Session = text => text.split('\n').filter(l => !(/^\s/.test(l) && ARIA2_SESSION_DROP.has(l.trim().split('=')[0]))).join('\n');
+
+/** aria2's tellStatus answer -> what the Downloads page and the plugin's popup show. */
+function aria2Item(s) {
+  const state = { active: 'active', waiting: 'waiting', paused: 'paused', complete: 'complete', error: 'error' }[s.status] || 'removed';
+  return { state, done: Number(s.completedLength) || 0, total: Number(s.totalLength) || 0, speed: state === 'active' ? Number(s.downloadSpeed) || 0 : 0,
+    error: state === 'error' ? s.errorMessage || `Error ${s.errorCode}` : '' };
+}
+
 module.exports = {
   bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
   csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, passwordScheme, passwordFor, permissionAllowed, DNS_CHOICES, PANIC_CANDIDATES,
   APP_SHORTCUTS, panicKeyOK, inputMatches,
   osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,
+  PLUGIN_PERMISSIONS, pluginManifest, pluginSettingValue, pluginSettings, pluginEnabled, helperRoute, aria2Args, aria2Item, aria2Session,
 };

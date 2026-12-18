@@ -70,6 +70,48 @@ if [ -x build/wireproxy ]; then
   install -m 644 build/wireproxy-LICENSE.txt "$APP/Contents/Resources/"
   codesign --force --sign - "$APP/Contents/MacOS/wireproxy"
 fi
+
+# aria2c for the Fast Downloads plugin (GPL-2.0-or-later): no official macOS binary exists, so it is built here from
+# the pinned release tarball with the system's compiler and TLS (AppleTLS), and cached in build/. The GPL text and
+# a source link ship next to it. A clean PATH: other tools named like the system's (diff) break its configure script.
+ARIA2=1.37.0
+ARIA2_SHA=60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b
+A2="build/aria2-$ARIA2"
+A2_ARCHS=$(uname -m); [ -n "$UNIVERSAL" ] && A2_ARCHS="arm64 x86_64"
+for arch in $A2_ARCHS; do
+  [ -x "$A2/aria2c" ] && lipo "$A2/aria2c" -verify_arch $arch 2>/dev/null && continue
+  (
+    PATH=/usr/bin:/bin:/usr/sbin:/sbin
+    set -e
+    D=build/aria2-dl
+    mkdir -p "$D" "$A2"
+    f="$D/aria2-$ARIA2.tar.xz"
+    [ -f "$f" ] || curl -fsSL -o "$f" "https://github.com/aria2/aria2/releases/download/release-$ARIA2/aria2-$ARIA2.tar.xz"
+    echo "$ARIA2_SHA  $f" | shasum -a 256 -c - >/dev/null || { echo "aria2 download checksum mismatch"; rm -f "$f"; exit 1; }
+    rm -rf "$D/$arch" && mkdir "$D/$arch" && tar xJf "$f" -C "$D/$arch" --strip-components 1
+    echo "building aria2 $ARIA2 for $arch (about a minute)"
+    host=$arch; [ $arch = arm64 ] && host=aarch64
+    flags="-O2 -mmacosx-version-min=13.0"
+    (cd "$D/$arch" && ./configure --host=$host-apple-darwin --disable-nls --with-appletls --without-gnutls --without-openssl \
+        --without-libnettle --without-libgmp --without-libgcrypt --without-libxml2 --without-libexpat --without-sqlite3 \
+        --without-libssh2 --without-libcares --without-libuv --with-libz --enable-bittorrent --disable-metalink \
+        CC="clang -arch $arch" CXX="clang++ -arch $arch" CFLAGS="$flags" CXXFLAGS="$flags" LDFLAGS="$flags" ZLIB_CFLAGS=" " ZLIB_LIBS=-lz \
+      && make -j"$(sysctl -n hw.ncpu)") > "$D/$arch.log" 2>&1 || { tail -20 "$D/$arch.log"; echo "aria2 build failed: $D/$arch.log"; exit 1; }
+    strip "$D/$arch/src/aria2c"
+    if [ -x "$A2/aria2c" ]; then lipo -create "$A2/aria2c" "$D/$arch/src/aria2c" -output "$A2/aria2c.new" && mv "$A2/aria2c.new" "$A2/aria2c"
+    else cp "$D/$arch/src/aria2c" "$A2/aria2c"; fi
+    cp "$D/$arch/COPYING" "$A2/aria2-LICENSE.txt"
+    printf 'aria2 %s (GPL-2.0-or-later), built from the unmodified release source:\nhttps://github.com/aria2/aria2/releases/download/release-%s/aria2-%s.tar.xz\nSHA-256 %s\nSource code: https://github.com/aria2/aria2\n' \
+      $ARIA2 $ARIA2 $ARIA2 $ARIA2_SHA > "$A2/aria2-SOURCE.txt"
+    rm -rf "$D/$arch" "$D/$arch.log"
+  ) || exit 1
+done
+cp "$A2/aria2c" "$APP/Contents/MacOS/aria2c"
+install -m 644 "$A2/aria2-LICENSE.txt" "$A2/aria2-SOURCE.txt" "$APP/Contents/Resources/"
+codesign --force --sign - "$APP/Contents/MacOS/aria2c"
+# The plugins (shared with the Windows and Linux app): Resources/plugins/<id>/.
+rm -rf "$APP/Contents/Resources/plugins" && mkdir -p "$APP/Contents/Resources/plugins"
+for p in plugins/*/; do cp -R "${p%/}" "$APP/Contents/Resources/plugins/"; done
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -80,7 +122,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>SFWB</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.4.2}</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.5.0}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>
