@@ -23,23 +23,33 @@ async function redis(...cmds) {
 
 const day = () => new Date().toISOString().slice(0, 10);
 
+// The day's salt, kept by a warm function instance so Redis is asked for it once a day, not on every request.
+let salt = { day: '', value: '' };
+
 /** A hash of the visitor's IP that changes every day: the salt is random, lives in Redis for 48 h and is then gone, so old hashes can't be recomputed.
  *  HASH_PEPPER never reaches Redis, so the Redis contents alone aren't enough to test guesses either. No IP is stored. */
 async function visitorHash(req) {
-  const key = `salt:${day()}`;
-  const [, salt] = await redis(['SET', key, crypto.randomBytes(16).toString('hex'), 'EX', '172800', 'NX'], ['GET', key]);
+  const today = day();
+  if (salt.day !== today) {
+    const key = `salt:${today}`;
+    const [, value] = await redis(['SET', key, crypto.randomBytes(16).toString('hex'), 'EX', '172800', 'NX'], ['GET', key]);
+    salt = { day: today, value };
+  }
   const ip = String(req.headers['x-forwarded-for'] || '').split(',')[0].trim() || req.socket?.remoteAddress || '';
-  return crypto.createHmac('sha256', process.env.HASH_PEPPER || '').update(`${salt}|${ip}`).digest('hex');
+  return crypto.createHmac('sha256', process.env.HASH_PEPPER || '').update(`${salt.value}|${ip}`).digest('hex');
 }
 
 const PLATFORMS = { mac: /macos.*\.zip$/i, win: /\.exe$/i, linux: /\.appimage$/i };
 const RELEASES = 'https://api.github.com/repos/SFWBrowser/SFW-Browser/releases?per_page=100';
 
-/** Download counts from GitHub, cached in Redis for 10 minutes. If GitHub fails, the last good count is used and GitHub isn't asked again for 10 minutes. */
+let mem = null;   // this instance's copy of the Redis entry, so a warm instance doesn't ask Redis either
+
+/** Download counts from GitHub, cached for 10 minutes. If GitHub fails, the last good count is used and GitHub isn't asked again for 10 minutes. */
 async function downloads() {
+  if (mem && Date.now() - mem.t < 600e3) return mem.d;
   const [cached] = await redis(['GET', 'downloads']).catch(() => [null]);
-  const old = cached ? JSON.parse(cached) : null;
-  if (old && Date.now() - old.t < 600e3) return old.d;
+  const old = cached ? JSON.parse(cached) : mem;
+  if (old && Date.now() - old.t < 600e3) return (mem = old).d;
   try {
     // ponytail: first 100 releases only; page through Link headers if there are ever more.
     const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site',
@@ -50,19 +60,20 @@ async function downloads() {
       d.total += a.download_count;
       for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) d[os] += a.download_count;
     }
-    await redis(['SET', 'downloads', JSON.stringify({ t: Date.now(), d })]).catch(() => {});
+    mem = { t: Date.now(), d };
+    await redis(['SET', 'downloads', JSON.stringify(mem)]).catch(() => {});
     return d;
   } catch {
-    const d = old ? old.d : null;
-    await redis(['SET', 'downloads', JSON.stringify({ t: Date.now(), d })]).catch(() => {});   // back off instead of asking on every request
-    return d;
+    mem = { t: Date.now(), d: old ? old.d : null };
+    await redis(['SET', 'downloads', JSON.stringify(mem)]).catch(() => {});   // back off instead of asking on every request
+    return mem.d;
   }
 }
 
-/** { visitors, visits, downloads, platforms }; a part that can't be read is null. */
-async function stats() {
+/** { visitors, visits, downloads, platforms }; a part that can't be read is null. known: { visitors, visits } already read. */
+async function stats(known) {
   const [counts, dl] = await Promise.all([
-    redis(['GET', 'visitors'], ['GET', 'visits']).catch(() => null),
+    known ? [known.visitors, known.visits] : redis(['GET', 'visitors'], ['GET', 'visits']).catch(() => null),
     downloads().catch(() => null),
   ]);
   return {

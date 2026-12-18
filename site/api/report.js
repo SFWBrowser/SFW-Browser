@@ -68,7 +68,7 @@ module.exports = async (req, res) => {
     const [total] = await redis(['INCR', all], ['EXPIRE', all, '172800']);
     if (total > PER_DAY_ALL) return reply(429, { ok: false, error: 'busy' });
   } catch {
-    return reply(503, { ok: false, error: 'unavailable' });   // no rate limit without Redis, so no mail either
+    // Redis down or over its quota: the report still goes out, without the rate limit. The honeypot, size and field checks above still apply.
   }
 
   try {

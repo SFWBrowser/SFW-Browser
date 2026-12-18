@@ -7,15 +7,17 @@ const { redis, visitorHash, stats, send } = require('./_lib');
 module.exports = async (req, res) => {
   if (req.method !== 'POST') return send(res, 405, { ok: false, error: 'method-not-allowed' }, { Allow: 'POST' });
   const optOut = req.headers.dnt === '1' || req.headers['sec-gpc'] === '1';
-  let counted = false;
+  let counted = false, known = null;
   if (!optOut) try {
     const h = await visitorHash(req), set = `seen:${new Date().toISOString().slice(0, 10)}`;
     const [fresh] = await redis(['SET', `hit:${h}`, '1', 'EX', '1800', 'NX']);
     if (fresh === 'OK') {
-      const [isNew] = await redis(['SADD', set, h], ['EXPIRE', set, '172800'], ['INCR', 'visits']);
-      if (isNew === 1) await redis(['INCR', 'visitors']);
+      // the INCRs answer the totals, so a counted visit needs no separate reads: 4 commands, 6 for a new visitor
+      let [isNew, visits, visitors] = await redis(['SADD', set, h], ['INCR', 'visits'], ['GET', 'visitors']);
+      if (isNew === 1) [visitors] = await redis(['INCR', 'visitors'], ['EXPIRE', set, '172800']);
       counted = true;
+      known = { visitors, visits };
     }
   } catch { /* Redis down: still answer with whatever stats can be read */ }
-  send(res, 200, { ok: true, counted, ...(await stats()) }, { 'Cache-Control': 'no-store' });
+  send(res, 200, { ok: true, counted, ...(await stats(known)) }, { 'Cache-Control': 'no-store' });
 };

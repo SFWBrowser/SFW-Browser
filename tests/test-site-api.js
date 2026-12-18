@@ -9,9 +9,10 @@ const REDIS = 'http://fake-redis.test';
 /** Replaces fetch for Upstash, GitHub and Resend. Returns the fake state: db, mails, resend mode ('ok' | 'refuse-first' | 'no-reply-to' | 'down'), releases. */
 function fakes() {
   const realFetch = globalThis.fetch;
-  const state = { db: new Map(), mails: [], resend: 'ok', github: 'ok', githubCalls: 0,
-    releases: [{ assets: [{ name: 'SFW-Browser-macOS-0.4.0.zip', download_count: 1200 }, { name: 'SFW-Browser-Setup-0.4.0.exe', download_count: 3400 },
-      { name: 'SFW-Browser-0.4.0.AppImage', download_count: 560 }] }] };
+  const asset = (name, n) => ({ name, download_count: n, size: 50e6, browser_download_url: 'https://github.test/' + name });
+  const state = { db: new Map(), mails: [], resend: 'ok', github: 'ok', githubCalls: 0, commands: 0,
+    releases: [{ tag_name: 'v0.5.0-rc1', prerelease: true, assets: [asset('SFW-Browser-macOS-0.5.0.zip', 7)] },
+      { tag_name: 'v0.4.0', assets: [asset('SFW-Browser-macOS-0.4.0.zip', 1193), asset('SFW-Browser-Setup-0.4.0.exe', 3400), asset('SFW-Browser-0.4.0.AppImage', 560)] }] };
   Object.assign(process.env, { UPSTASH_REDIS_REST_URL: REDIS, UPSTASH_REDIS_REST_TOKEN: 'token', RESEND_API_KEY: 're_test',
     REPORT_TO: 'to@example.test', REPORT_TO_FALLBACK: 'fallback@example.test' });
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -31,7 +32,10 @@ function fakes() {
     if (url.startsWith(REDIS)) {
       assert.equal(opt.headers.Authorization, 'Bearer token');
       if (state.redisDown) return json(500, { error: 'down' });
-      return json(200, JSON.parse(opt.body).map(c => ({ result: run(c) })));
+      if (state.redisQuota) return json(400, { error: 'ERR max daily request limit exceeded' });
+      const cmds = JSON.parse(opt.body);
+      state.commands += cmds.length;
+      return json(200, cmds.map(c => ({ result: run(c) })));
     }
     if (url.startsWith('https://api.github.com/')) {
       state.githubCalls++; state.githubAuth = opt.headers?.Authorization;
@@ -86,6 +90,21 @@ if (require.main === module) (async () => {
   r = await call(hit, { headers: { 'sec-gpc': '1' } });
   assert.equal(r.body.counted, false);
   assert.equal((await call(hit, { method: 'GET' })).statusCode, 405);
+  // a warm instance: the salt and the download counts are not read again
+  let n = state.commands;
+  r = await call(hit, { headers: { 'x-forwarded-for': '192.0.2.77' } });
+  assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [true, 3, 4]);
+  assert.equal(state.commands - n, 6, 'a new visitor costs 6 Redis commands');
+  for (const k of [...state.db.keys()].filter(k => k.startsWith('hit:'))) state.db.delete(k);   // every gate's 30 minutes are up
+  n = state.commands;
+  r = await call(hit, { headers: { 'x-forwarded-for': '192.0.2.77' } });
+  assert.deepEqual([r.body.counted, r.body.visitors, r.body.visits], [true, 3, 5]);
+  assert.equal(state.commands - n, 4, 'a returning visitor costs 4');
+  n = state.commands;
+  r = await call(hit, { headers: { 'x-forwarded-for': '192.0.2.77' } });
+  assert.equal(r.body.counted, false);
+  assert.equal(state.commands - n, 3, 'a repeat costs 3');
+
   for (const [k, v] of state.db) assert.ok(!(k + String([...(v instanceof Set ? v : [v])])).includes('203.0.113.7'), 'no IP stored in ' + k);
 
   // the pepper: same salt and address, a different hash, so the Redis contents alone can't be used to test guesses
@@ -100,11 +119,13 @@ if (require.main === module) (async () => {
 
   // stats: cached GitHub answer, Cache-Control, fallbacks
   assert.equal(state.githubCalls, 1, 'GitHub asked once, then cached');
+  n = state.commands;
   r = await call(stats, { method: 'GET' });
   assert.equal(r.headers['cache-control'], 'public, s-maxage=300');
-  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads], [2, 3, 5160]);
-  const age = () => { const c = JSON.parse(state.db.get('downloads')); c.t -= 11 * 60e3; state.db.set('downloads', JSON.stringify(c)); };
-  age();
+  assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads], [3, 5, 5160]);
+  assert.equal(state.commands - n, 2, 'stats on a warm instance: the two counters only');
+  const now = Date.now;
+  Date.now = () => now() + 11 * 60e3;   // the 10 minutes are up
   state.github = 'limited'; process.env.GITHUB_TOKEN = 'gh_test';
   r = await call(stats, { method: 'GET' });
   assert.equal(r.body.downloads, 5160, 'stale count kept when GitHub refuses');
@@ -113,9 +134,10 @@ if (require.main === module) (async () => {
   assert.equal(r.body.downloads, 5160);
   assert.equal(state.githubCalls, 2, 'after a failure GitHub is left alone for 10 minutes');
   delete process.env.GITHUB_TOKEN;
+  Date.now = now;
   state.redisDown = true;
   r = await call(stats, { method: 'GET' });
-  assert.deepEqual([r.body.visitors, r.body.downloads], [null, null]);
+  assert.deepEqual([r.body.visitors, r.body.downloads], [null, 5160], 'without Redis the instance still has the counts');
   r = await call(hit);
   assert.deepEqual([r.statusCode, r.body.counted], [200, false]);
   state.redisDown = false; state.github = 'ok';
@@ -195,8 +217,18 @@ if (require.main === module) (async () => {
   // not configured / Redis down
   delete process.env.RESEND_API_KEY;
   await bad(good, 'mail-not-configured', 503);
-  process.env.RESEND_API_KEY = 're_test'; state.redisDown = true;
-  await bad({ ...good }, 'unavailable', 503);
+  process.env.RESEND_API_KEY = 're_test';
+  // Redis down or over its quota: the report goes out without the rate limit; the honeypot and size limit still hold
+  for (const mode of ['redisDown', 'redisQuota']) {
+    state[mode] = true;
+    const before = state.mails.length;
+    r = await call(report, { body: good, headers: { 'x-forwarded-for': '192.0.2.46' } });   // rate-limited while Redis worked
+    assert.deepEqual([r.statusCode, r.body, state.mails.length], [200, { ok: true }, before + 1], mode);
+    r = await call(report, { body: { ...good, website: 'x' } });
+    assert.deepEqual([r.body, state.mails.length], [{ ok: true }, before + 1], mode + ': honeypot');
+    await bad({ ...good, message: 'y'.repeat(40000) }, 'too-big', 413);
+    state[mode] = false;
+  }
 
   console.log('site api: all checks passed');
 })().catch(e => { console.error(e); process.exit(1); });
