@@ -2,7 +2,7 @@
 // tabs and the toolbar. The window's opacity is adjustable, it can stay on top, and a global panic shortcut
 // pauses and hides everything. The macOS version (../*.swift) is the reference for how everything behaves.
 const { app, BaseWindow, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session, screen, globalShortcut,
-  shell, dialog, safeStorage, clipboard, net, webContents: allWebContents } = require('electron');
+  shell, dialog, safeStorage, clipboard, net, powerMonitor, webContents: allWebContents } = require('electron');
 const fs = require('node:fs');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
@@ -14,6 +14,36 @@ const plugins = require('./plugins');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
 if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
+// SFWB_HEADLESS, for the tests: nothing shows or takes the focus. Windows open off screen and can't be focused, there's
+// no Dock icon and the app never becomes active; showing a window doesn't bring it forward, focusing one does nothing,
+// maximize and full screen do nothing, and minimize and restore only hide and show it (with their events). Chromium keeps
+// drawing the windows (--disable-backgrounding-occluded-windows), so screenshots and capturePage still work.
+const HEADLESS = !!process.env.SFWB_HEADLESS;
+// Only frameless windows that may be larger than the screen stay off it on macOS.
+const OFFSCREEN = HEADLESS ? { x: -10000, y: -10000, frame: false, enableLargerThanScreen: true, focusable: false, skipTaskbar: true } : {};
+if (HEADLESS) {
+  const P = BaseWindow.prototype, showInactive = P.showInactive;   // BrowserWindow's too
+  // macOS moves a child window (the subtitle copy) next to its parent's screen when it's shown: put it back at once,
+  // transparent until then.
+  P.show = P.showInactive = function () {
+    const b = this.getBounds(), op = this.getOpacity();
+    this.setOpacity(0); showInactive.call(this); this.setBounds(b); this.setOpacity(op);
+  };
+  P.focus = P.moveTop = P.maximize = P.unmaximize = P.setFullScreen = () => {};
+  P.minimize = function () { if (!this.headlessMin) { this.headlessMin = true; this.hide(); this.emit('minimize'); } };
+  P.restore = function () { if (this.headlessMin) { this.headlessMin = false; this.showInactive(); this.emit('restore'); } };
+  P.isMinimized = function () { return !!this.headlessMin; };
+  app.focus = () => {};
+  Menu.prototype.popup = function (opts) { opts?.callback?.(); };   // a native menu would show at the pointer
+  app.dock?.hide();
+  app.setActivationPolicy?.('prohibited');
+  app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+}
+// SFWB_LOCAL_ONLY, for the tests: no host name resolves but this computer's, so pages and the ad blocker can't reach the
+// internet (vpn.js keeps WARP and Tor on 127.0.0.1 too).
+if (process.env.SFWB_LOCAL_ONLY && !app.commandLine.hasSwitch('host-resolver-rules')) {
+  app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost');
+}
 protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true } },
   { scheme: 'sfwb-plugin', privileges: { standard: true, secure: true } }]);   // plugin popups, one origin per plugin
 // Look like Chrome: some sites treat unknown browsers worse.
@@ -113,8 +143,10 @@ const passwords = {
   password: (host, scheme, user) => { try { return passwords.list().find(x => lib.passwordFor(x, host, scheme) && x.username === user)?.password ?? null; } catch { return null; } },
 };
 
+// Longer addresses (a page can push megabytes into one) are kept in neither the history nor the saved session.
+const keepURL = u => /^https?:/.test(u) && u.length <= 4096;
 function addHistory(url, title) {
-  if (!/^https?:/.test(url)) return;
+  if (!keepURL(url)) return;
   const h = store.history, last = h[h.length - 1];
   if (last && last.url === url) {
     if (last.title === title) return;
@@ -125,6 +157,13 @@ function addHistory(url, title) {
   h.push({ url, title, date: Date.now() });
   if (h.length > 5000) h.splice(0, h.length - 5000);
   dirty('history');
+}
+/** A new title renames the page's latest entry; it never adds one (pages that tick their title would push out the history). */
+function historyTitle(url, title) {
+  const e = keepURL(url) && store.history.findLast(h => h.url === url);
+  if (!e || e.title === title) return;
+  e.title = title;
+  dirty('history', 5000);
 }
 const candidates = () => lib.bmLinks(store.bookmarks).map(b => b.url).concat(store.history.map(h => h.url).reverse());
 
@@ -199,6 +238,7 @@ function closeDownloadTab(wc) {
 
 const wins = new Set();
 const owner = new WeakMap();   // webContents -> Win
+const tabURL = v => v.pending || v.webContents.getURL();   // pending: a restored tab not loaded yet (see addTab)
 const closedTabs = [];
 let panicked = false;
 const hiddenByPanic = [];
@@ -221,9 +261,10 @@ function savedBounds() {
 }
 
 class Win {
-  constructor(urls, selected = 0) {
+  /** restored: the saved session's titles. Its tabs load when first selected, showing those titles until then. */
+  constructor(urls, selected = 0, restored = null) {
     const bounds = lastWin && wins.size ? { ...lastWin.win.getBounds(), x: lastWin.win.getBounds().x + 24, y: lastWin.win.getBounds().y + 24 } : savedBounds();
-    this.win = new BaseWindow({ ...bounds, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
+    this.win = new BaseWindow({ ...bounds, ...OFFSCREEN, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
     this.win.setContentProtection(!!S.hideFromCapture);
     this.tabs = [];
     this.current = 0;
@@ -239,8 +280,9 @@ class Win {
       v.setVisible(false);
       this.win.contentView.addChildView(v);
     }
-    for (const u of urls.length ? urls : [null]) this.addTab(u, false);
-    this.select(Math.min(Math.max(0, selected), this.tabs.length - 1));
+    const sel = Math.min(Math.max(0, selected), Math.max(0, urls.length - 1));
+    (urls.length ? urls : [null]).forEach((u, i) => this.addTab(u, false, i, restored && i !== sel && { title: typeof restored[i] === 'string' ? restored[i] : '' }));
+    this.select(sel);
 
     this.setOpacity(S.opacity ?? 1);
     this.win.setAlwaysOnTop(!!S.onTop, 'floating');
@@ -256,7 +298,7 @@ class Win {
     this.win.on('hide', () => this.hideSubs());
     this.win.on('show', () => this.updateSubs());
     this.win.on('move', () => this.layoutSubs());
-    this.win.on('close', () => this.saveSession());
+    this.win.on('close', () => this.saveSession(true));
     this.win.on('closed', () => this.closed());
     // Windows: a right-click on the toolbar's drag area shows the tab bar menu, not the system one.
     this.win.on('system-context-menu', e => { e.preventDefault(); this.tabMenu(); });
@@ -284,12 +326,20 @@ class Win {
   }
 
   // MARK: tabs
-  addTab(url, select = true, index = this.tabs.length) {
+  /** lazy: { title }: the tab is only a placeholder, with no page and no process, until it's first selected. */
+  addTab(url, select = true, index = this.tabs.length, lazy = false) {
+    const v = url && lazy ? { pending: url, pendingTitle: lazy.title } : this.tabView();
+    this.tabs.splice(index, 0, v);
+    if (index <= this.current && this.tabs.length > 1) this.current++;
+    if (url && !lazy) v.webContents.loadURL(url);
+    if (select) this.select(index); else this.pushState();
+    return v;
+  }
+
+  tabView() {
     const v = viewFor(null);
     const wc = v.webContents;
     owner.set(wc, this);
-    this.tabs.splice(index, 0, v);
-    if (index <= this.current && this.tabs.length > 1) this.current++;
     wc.on('before-input-event', (e, i) => this.key(e, i));
     // Pages that failed while the VPN was connecting load again once it's up (see app.whenReady).
     wc.on('did-fail-load', (_e, code, _d, url, main) => { if (main && code !== -3) wc.failedLoad = url; });
@@ -306,7 +356,7 @@ class Win {
     wc.on('will-redirect', (e, u) => { if (internal(u)) e.preventDefault(); });
     wc.on('did-navigate', (_e, u) => { addHistory(u, wc.getTitle()); this.changed(v); });
     wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { addHistory(u, wc.getTitle()); this.changed(v); } });
-    wc.on('page-title-updated', (_e, title) => { addHistory(wc.getURL(), title); this.changed(v); });
+    wc.on('page-title-updated', (_e, title) => { historyTitle(wc.getURL(), title); this.changed(v); });
     wc.on('found-in-page', (_e, r) => this.find.webContents.send('sfwb:found', r));
     wc.on('render-process-gone', (_e, d) => { if (d.reason === 'crashed') wc.reload(); });
     wc.on('context-menu', (_e, p) => this.pageMenu(v, p));
@@ -319,15 +369,15 @@ class Win {
     });
     // A click on the page closes the toolbar's popovers (focus alone can't tell: a reload moves it to the page too).
     wc.on('input-event', (_e, i) => { if (i.type === 'mouseDown' && this.barBusy) this.bar.webContents.send('sfwb:pageClick'); });
-    if (url) wc.loadURL(url);
-    if (select) this.select(index); else this.pushState();
     return v;
   }
 
   select(i) {
     if (!this.tabs[i]) return;
+    // The tab that was shown leaves the window: its page is then hidden (document.hidden) and its timers slow down.
     if (this.shown) this.win.contentView.removeChildView(this.shown);
     this.current = i;
+    if (this.tab.pending) { const url = this.tab.pending; this.tabs[i] = this.tabView(); this.wc.loadURL(url); }
     this.shown = this.tab;
     this.win.contentView.addChildView(this.shown, 0);   // below the toolbar and covers
     this.layout();
@@ -339,12 +389,12 @@ class Win {
   closeTab(i) {
     const v = this.tabs[i];
     if (!v) return;
-    const u = v.webContents.getURL();
+    const u = tabURL(v);
     if (/^https?:/.test(u)) closedTabs.push(u);
     if (v === this.shown) { this.win.contentView.removeChildView(v); this.shown = null; }
     this.tabs.splice(i, 1);
-    v.webContents.close();
-    if (!this.tabs.length) { this.saveSession(); this.win.close(); return; }
+    v.webContents?.close();
+    if (!this.tabs.length) { this.saveSession(true); this.win.close(); return; }
     if (i < this.current) this.current--;
     else if (i === this.current) { this.current = Math.min(i, this.tabs.length - 1); this.select(this.current); return; }
     this.pushState();
@@ -356,18 +406,19 @@ class Win {
 
   /** The session to restore is the last window's: with several open, none saves until only one is left. Written only
    *  when its addresses or selection change. */
-  saveSession() {
+  saveSession(final = false) {
     if (wins.size !== 1 || !wins.has(this)) return;
-    // Web pages only; the selected index counts among those.
-    const keep = this.tabs.map(t => /^https?:/.test(t.webContents.getURL()));
-    const tabs = this.tabs.filter((_, i) => keep[i]).map(t => t.webContents.getURL()), selected = keep.slice(0, this.current).filter(Boolean).length;
-    if (S.lastSelected === selected && JSON.stringify(S.lastTabs) === JSON.stringify(tabs)) return;
-    S.lastTabs = tabs;
-    S.lastSelected = selected;
+    // Web pages only; the selected index counts among those. Titles alone changing saves only at the end (some tick).
+    const keep = this.tabs.map(t => keepURL(tabURL(t)));
+    const kept = this.tabs.filter((_, i) => keep[i]), tabs = kept.map(tabURL), titles = kept.map(t => this.tabTitle(t));
+    const selected = keep.slice(0, this.current).filter(Boolean).length;
+    if (S.lastSelected === selected && JSON.stringify(S.lastTabs) === JSON.stringify(tabs) && (!final || JSON.stringify(S.lastTitles) === JSON.stringify(titles))) return;
+    Object.assign(S, { lastTabs: tabs, lastTitles: titles, lastSelected: selected });
     dirty('settings');
   }
 
   tabTitle(t) {
+    if (t.pending) return t.pendingTitle || lib.site(t.pending) || t.pending;
     const wc = t.webContents, url = wc.getURL(), title = wc.getTitle();
     return title && title !== url && title !== 'about:blank' ? title : lib.site(url) || (url.startsWith('sfwb:') ? url : 'New Tab');
   }
@@ -379,7 +430,7 @@ class Win {
 
   /** Everything the toolbar shows. */
   pushState() {
-    if (!this.tab) return;
+    if (!this.tab?.webContents) return;
     const url = this.wc.getURL();
     const site = lib.site(url);
     const on = adblock.activeFor(url);
@@ -442,7 +493,7 @@ class Win {
   nextTab(d = 1) { this.select((this.current + d + this.tabs.length) % this.tabs.length); }
 
   showPage(name) {
-    const i = this.tabs.findIndex(t => t.webContents.getURL().startsWith(`sfwb://${name}`));
+    const i = this.tabs.findIndex(t => tabURL(t).startsWith(`sfwb://${name}`));
     if (i >= 0) { this.select(i); this.wc.reload(); } else this.addTab(`sfwb://${name}`, true, this.current + 1);
   }
 
@@ -689,7 +740,7 @@ class Win {
     const X1 = Math.ceil(b.x + Math.min(b.width, x1 * k)), Y1 = Math.ceil(b.y + Math.min(b.height, y1 * k));
     if (!(X1 > X0 && Y1 > Y0)) { this.hideSubs(); return; }
     if (!this.subs || this.subs.isDestroyed()) {
-      this.subs = new BrowserWindow({ parent: this.win, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+      this.subs = new BrowserWindow({ ...OFFSCREEN, parent: this.win, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
         focusable: false, skipTaskbar: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
         fullscreenable: false, webPreferences: { sandbox: true } });
       this.subs.setIgnoreMouseEvents(true);
@@ -750,7 +801,7 @@ class Win {
     if (this.subs && !this.subs.isDestroyed()) this.subs.destroy();
     clearInterval(this.timer);
     clearTimeout(this.hideTimer);
-    for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v && !v.webContents.isDestroyed()) v.webContents.close();
+    for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close();
     wins.delete(this);
     if (lastWin === this) lastWin = [...wins].pop() || null;
   }
@@ -782,7 +833,7 @@ function togglePanic() {
     panicked = false;
     for (const w of wins) {
       clearTimeout(w.minimizeTimer);
-      for (const t of w.tabs) t.webContents.setAudioMuted(false);
+      for (const t of w.tabs) t.webContents?.setAudioMuted(false);
       w.hideCover();
       if (w.win.isMinimized()) w.win.restore();
       w.updateSubs();
@@ -793,10 +844,10 @@ function togglePanic() {
   }
   for (const w of wins) { w.hideSubs(); w.bar.webContents.send('sfwb:pageClick'); }   // first, before anything else moves; closes the popovers and plugin popups
   const action = S.panicAction || 'minimize';
-  if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
+  if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(true); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
   for (const w of wins) {
-    for (const t of w.tabs) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
+    for (const t of w.tabs) if (t.webContents) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
     if (action === 'cover') w.showCover(coverTarget());
     else {
       // Blank the window first: Windows keeps the last picture for Alt+Tab and the taskbar preview.
@@ -848,10 +899,11 @@ function panicConflict(accel) {
 const pageWindows = {};
 function openPageWindow(name, url, opts) {
   if (pageWindows[name] && !pageWindows[name].isDestroyed()) { pageWindows[name].focus(); return pageWindows[name]; }
-  const w = new BrowserWindow({ width: 600, height: 640, title: 'SFW Browser', autoHideMenuBar: true, ...opts,
-    webPreferences: { preload: PRELOAD, sandbox: true } });
+  const w = new BrowserWindow({ width: 600, height: 640, title: 'SFW Browser', autoHideMenuBar: true, ...opts, ...OFFSCREEN,
+    show: !HEADLESS, webPreferences: { preload: PRELOAD, sandbox: true } });
   w.setMenu(null);
   w.loadURL(url);
+  w.show();
   pageWindows[name] = w;
   return w;
 }
@@ -861,7 +913,7 @@ function openSettings(first) {
   return w;
 }
 // Report a Problem: the address of the page in front when it was opened can go with it.
-let reportPage = null;
+let reportPage = null, quitting = false;
 function openReport(w) {
   const url = w?.wc.getURL();
   reportPage = webURL(url) ? url : null;
@@ -1218,7 +1270,7 @@ else {
     await vpn.hold(session.defaultSession, {
       mode: () => S.vpn || 'warp',
       dns: () => (lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard'))?.addresses || ['1.1.1.1'])[0] || '1.1.1.1',
-      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') reloadFailed(); plugins.routeChanged(); },
+      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') { reloadFailed(); adblock.retryNow(); } plugins.routeChanged(); },
     });
     plugins.init({
       helper: name => vpn.helper(name), write: writeFileSafe, uniquePath, downloadsChanged,
@@ -1235,19 +1287,22 @@ else {
       set lastUpdate(v) { S.adblockUpdated = v; dirty('settings'); },
     }, adChanged, online);
     const urls = argURLs(process.argv);
-    new Win(urls.length ? urls : S.lastTabs?.length ? S.lastTabs : [HOME], urls.length ? 0 : S.lastSelected || 0);
+    if (urls.length) new Win(urls); else if (S.lastTabs?.length) new Win(S.lastTabs, S.lastSelected || 0, Array.isArray(S.lastTitles) ? S.lastTitles : []); else new Win([HOME]);
+    // Waking from sleep: the tunnel is checked at once, and lists that couldn't be downloaded are tried again.
+    powerMonitor.on('resume', () => { vpn.wake(); adblock.retryNow(); });
     if (!S.importOffered) {
       S.importOffered = true;
       dirty('settings');
-      openImport(true).on('closed', () => { if (!S.panicSetUp) openSettings(true); });
+      openImport(true).on('closed', () => { if (!S.panicSetUp && !quitting) openSettings(true); });   // not when it closed because the app is quitting
     } else if (!S.panicSetUp) openSettings(true);
     else registerPanic();
   });
   app.on('window-all-closed', () => app.quit());
+  app.on('before-quit', () => { quitting = true; });
   app.on('will-quit', () => {
     plugins.stopAll();
     vpn.stop();
-    for (const w of wins) w.saveSession();
+    for (const w of wins) w.saveSession(true);
     globalShortcut.unregisterAll();
     flush();
   });

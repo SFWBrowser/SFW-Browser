@@ -59,5 +59,22 @@ check(n == 1 && titles(b.folder(path: "Safari/Favorites")) == ["S"], "import")
 flush()
 check(Bookmarks(file: file).links.count == b.links.count, "saved")
 
+// Saves come out in order, the last one written: a burst of changes ends with the last state on disk.
+for i in 0..<50 { b.add(title: "Burst \(i)", url: "https://burst\(i).test/") }
+flush()
+check(Bookmarks(file: file).links.count == b.links.count, "the last of many quick saves is on disk")
+
+// A damaged file (cut short) is set aside before anything can overwrite it, not lost at the next save.
+let good = try! Data(contentsOf: file)
+try! good.prefix(good.count - 10).write(to: file)
+b = Bookmarks(file: file)
+check(b.links.isEmpty, "a damaged file loads as empty")
+let kept = (try! FileManager.default.contentsOfDirectory(atPath: supportDir.path)).filter { $0.hasPrefix("bookmarks.json.corrupt-") }
+check(kept.count == 1, "the damaged file is kept aside: \(kept)")
+b.add(title: "After", url: "https://after.test/")
+flush()
+check(kept.first.map { (try? Data(contentsOf: supportDir.appendingPathComponent($0))) == good.prefix(good.count - 10) } == true,
+      "the kept file is untouched by the next save")
+
 print(failures == 0 ? "all passed" : "\(failures) failed")
 exit(failures == 0 ? 0 : 1)

@@ -11,6 +11,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
+const localEnv = require('./env');
 
 const DIR = path.join(__dirname, '..');
 const MAIN = path.join(DIR, 'main.js'), VPN = path.join(DIR, 'vpn.js');
@@ -48,7 +49,7 @@ const server = http.createServer((req, res) => {
   fs.writeFileSync(path.join(userData, 'history.json'), '[{"url": "https://exa');   // cut short
   const app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')),
     args: [DIR, '--host-resolver-rules=MAP cover.test 127.0.0.1, MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', C('/page.html'), U('/a.html')],
-    env: { ...process.env, SFWB_USER_DATA: userData, SFWB_HELPERS: noHelpers, SFWB_LISTS: U('/none.txt') } });
+    env: localEnv(userData, { SFWB_HELPERS: noHelpers, SFWB_LISTS: U('/none.txt') }) });
   const M = (body, arg) => app.evaluate(new Function('electron', 'arg', `const { BaseWindow, BrowserWindow, session, globalShortcut, webContents } = electron;
     const main = process.mainModule.require(${JSON.stringify(MAIN)}), vpn = process.mainModule.require(${JSON.stringify(VPN)});
     const w = main.wins()[0], page = name => BrowserWindow.getAllWindows().find(b => b.webContents.getURL().startsWith('sfwb://' + name));

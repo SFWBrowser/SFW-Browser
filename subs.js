@@ -14,7 +14,7 @@
   const NOT_SUBS = 'button, [role="button"], [role="menu"], [role="menuitem"], [role="dialog"], [class*="button" i], '
     + '[class*="btn" i], [class*="menu" i], [class*="setting" i]';
   const MAX = 60;
-  let on = false, last = '', raf = 0;
+  let on = false, last = '', timer = 0;
   const kids = new Map();   // a child frame's window -> { lines, vw }: its subtitles in its own CSS px
 
   const rgba = s => {
@@ -86,9 +86,13 @@
   // line on 80% black, no padding.
   const chromium = /Chrome\//.test(navigator.userAgent);
   let ctx;
+  const heard = new WeakSet();   // tracks whose cue changes call for a look at once
   function cueLines(v, vr, out) {
     const cues = [];
-    for (const t of v.textTracks) if (t.mode === 'showing' && /^(subtitles|captions)$/.test(t.kind) && t.activeCues) cues.push(...t.activeCues);
+    for (const t of v.textTracks) {
+      if (!heard.has(t)) { heard.add(t); t.addEventListener('cuechange', soon); }
+      if (t.mode === 'showing' && /^(subtitles|captions)$/.test(t.kind) && t.activeCues) cues.push(...t.activeCues);
+    }
     if (!cues.length) return;
     const x = vr.left + v.clientLeft, y = vr.top + v.clientTop, w = v.clientWidth, h = v.clientHeight;
     const fs = (chromium ? Math.min(w, h) : h) * 0.05, L = chromium ? fs * 1.15 : Math.ceil(fs * 1.15);
@@ -184,17 +188,21 @@
     const move = r => r && [r[0] - dx, r[1] - dy, r[2], r[3]];
     return { subs: lines.map(l => ({ ...l, x: l.x - dx, y: l.y - dy, bgRect: move(l.bgRect), clip: move(l.clip) })), scale: vv?.scale || 1 };
   }
+  // Looks ten times a second (every frame cost a page's worth of layout queries 60 times a second), and at once when a
+  // video's WebVTT cue changes, so a new line shows without waiting for the next look.
   function tick() {
-    raf = on ? requestAnimationFrame(tick) : 0;
-    if (!on) return;
+    clearTimeout(timer);
+    timer = on ? setTimeout(tick, 100) : 0;
+    if (!on || document.hidden) return;
     const m = message(scan()), s = JSON.stringify(m);
     if (s !== last) { last = s; if (isTop) handler.postMessage(m); else window.parent.postMessage(m, '*'); }
   }
+  const soon = () => { if (on) tick(); };
   function enable(v) {
     on = !!v;
     for (const f of document.querySelectorAll('iframe, frame')) f.contentWindow?.postMessage({ [KEY]: 'on', on }, '*');
-    if (on) { last = ''; if (!raf) raf = requestAnimationFrame(tick); }
-    else { kids.clear(); last = ''; if (isTop) handler.postMessage({ subs: [], scale: 1 }); }
+    if (on) { last = ''; if (!timer) tick(); }
+    else { clearTimeout(timer); timer = 0; kids.clear(); last = ''; if (isTop) handler.postMessage({ subs: [], scale: 1 }); }
   }
 
   const num = x => typeof x === 'number' && isFinite(x);

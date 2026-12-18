@@ -24,6 +24,7 @@ const REFRESH_EVERY = 4 * 24 * 3600 * 1000;
 
 let blocker = null;
 let updating = false;
+let retryTimer = null, retryDelay = 0;   // after a failed download (offline, say): tried again later, less often each time
 let status = 'Not loaded yet';
 let settings;      // { get enabled, get allowed, lastUpdate } supplied by main.js
 let onChange = () => {};
@@ -85,22 +86,33 @@ function start(session, s, changed, online) {
 async function update() {
   if (updating) return;
   updating = true;
+  clearTimeout(retryTimer);
+  retryTimer = null;
   status = 'Updating…';
   onChange();
   try {
     // fromLists also fetches resources.json from master by itself: that goes to the pinned commit too.
-    const fetchText = url => net.fetch(pinned(url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; });
+    // SFWB_LOCAL_ONLY (the tests): no scriptlet resources, which only GitHub has.
+    const fetchText = url => process.env.SFWB_LOCAL_ONLY && !LISTS.includes(url) ? Promise.resolve(new Response('{}'))
+      : net.fetch(pinned(url)).then(r => { if (!r.ok) throw new Error(`${url}: ${r.status}`); return r; });
     const fresh = await ElectronBlocker.fromLists(fetchText, LISTS, { loadNetworkFilters: true, loadCosmeticFilters: true, enableCompression: true });
     fs.writeFileSync(cacheFile(), fresh.serialize());
     blocker = fresh;
     settings.lastUpdate = Date.now();
     status = 'Up to date';
+    retryDelay = 0;
   } catch (e) {
     status = blocker ? 'Couldn\'t update the lists; using the last copy' : 'Couldn\'t download the lists. Check the connection.';
     console.error('ad blocker update:', e.message);
+    // 1 minute, 2, 4 … half an hour; sooner when the network comes back (retryNow).
+    retryDelay = Math.min(30 * 60000, (retryDelay || 30000) * 2);
+    retryTimer = setTimeout(update, retryDelay);
   }
   updating = false;
   onChange();
 }
 
-module.exports = { start, update, activeFor, isAdPopup, status: () => status, ready: () => !!blocker, GHOSTERY_COMMIT, LISTS, pinned };
+/** The network is back (the VPN connected, the computer woke up): a download that failed is tried again now. */
+function retryNow() { if (retryTimer) update(); }
+
+module.exports = { start, update, retryNow, activeFor, isAdPopup, status: () => status, ready: () => !!blocker, GHOSTERY_COMMIT, LISTS, pinned };

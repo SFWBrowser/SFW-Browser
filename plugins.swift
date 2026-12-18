@@ -52,7 +52,7 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
 
     override init() {
         super.init()
-        if let d = try? Data(contentsOf: file), let s = try? JSONSerialization.jsonObject(with: d) as? [String: [String: Any]] { state = s }
+        state = readKept(file) { try JSONSerialization.jsonObject(with: $0) as? [String: [String: Any]] } ?? [:]
         let dirs = (try? FileManager.default.contentsOfDirectory(at: Plugins.folder, includingPropertiesForKeys: nil)) ?? []
         all = dirs.compactMap(Plugins.load).sorted { $0.name < $1.name }
     }

@@ -2,12 +2,13 @@
 // shortcuts, address bar completion, find, bookmarks (the star, the bar, drag and drop, the manager), history, zoom, fill window, opacity, keep on top, the ad blocker
 // and its allow list, downloads, login autofill, the hover toolbar, panic, and that settings and tabs survive a restart.
 // Run: npm run test:app   (PLAYWRIGHT=<path to the playwright package> if it isn't installed here)
-// Network: only 127.0.0.1, plus the ad blocker's scriptlet resources from GitHub.
+// Network: only 127.0.0.1 and localhost (see env.js).
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
+const localEnv = require('./env');
 
 const DIR = path.join(__dirname, '..');
 const TESTS = path.join(DIR, '..', 'tests');   // the macOS version's fixtures: player.html, inner.html, login.html
@@ -45,12 +46,14 @@ const server = http.createServer((req, res) => {
 
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-e2e-'));
 const downloadsDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-dl-'));
+// A first launch in every other way, but with the VPN off: here it could only fail (see env.js), and downloads would wait for it.
+fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ vpn: 'off' }));
 const readJSON = name => { try { return JSON.parse(fs.readFileSync(path.join(userData, name), 'utf8')); } catch { return null; } };
 let app;
 
 async function launch(urls) {
   app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')), args: [DIR, ...urls],
-    env: { ...process.env, SFWB_USER_DATA: userData, SFWB_LISTS: `http://127.0.0.1:${PORT}/list.txt` } });
+    env: localEnv(userData, { SFWB_LISTS: `http://127.0.0.1:${PORT}/list.txt`, SFWB_DOWNLOADS: downloadsDir }) });
   app.process().stderr.on('data', d => { if (/Error|error:/.test(d) && !/gpu|GPU|VSync|Debugger/.test(d)) process.stderr.write(String(d)); });
   await app.evaluate(({ app }, dir) => app.setPath('downloads', dir), downloadsDir);
 }

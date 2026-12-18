@@ -67,9 +67,11 @@ load.
   port, the next port and address are tried, and a dropped tunnel reconnects by itself. While the VPN is
   connecting or reconnecting, pages wait instead of loading without it (the shield turns red); only Off browses
   directly. With the VPN on, WebRTC can't show sites your real address, and on macOS site names are looked up
-  inside the tunnel. On macOS the VPN and secure DNS need macOS 14 or later.
+  inside the tunnel. The window and the panic key don't wait for the VPN, and after sleep the tunnel is checked at
+  once. On macOS the VPN and secure DNS need macOS 14 or later.
 - **Secure DNS.** Sites are looked up over DNS over HTTPS (AdGuard DNS by default, which also drops ad servers;
   Mullvad, Cloudflare, Google and Quad9 are in Settings), so the network's DNS and DNS-based blocks don't apply.
+  Where a network blocks the service, its own DNS answers for a minute at a time, so sites don't each wait for it.
 - **Ad blocker.** EasyList, EasyPrivacy and AdGuard Turkish, refreshed every few days. YouTube's own video ads
   are muted and skipped.
 - **Shield panel.** The shield in the toolbar opens one panel for the ad blocker (everywhere, or just this site,
@@ -94,7 +96,9 @@ load.
 - **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
   screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
   screen in a way that still shows the window; Linux has no way to do this.
-- **Tabs, history, downloads and find on page**, with Chrome's shortcuts.
+- **Tabs, history, downloads and find on page**, with Chrome's shortcuts. Restored tabs load when you first open
+  them. A bookmarks or history file that can't be read is set aside as `<name>.corrupt-<date>`, never overwritten.
+- **Changelog:** https://sfwbrowser.vercel.app/changelog.html
 
 ## Screens
 

@@ -54,15 +54,19 @@ final class BrowserWindow: NSWindow {
 final class History {
     static let shared = History()
     struct Entry: Codable { var url: String; var title: String; var date: Date }
-    private(set) var entries: [Entry] = []
+    private(set) var entries: [Entry] = [] { didSet { version += 1 } }
+    /// Counts changes, so address-bar completion knows when to index the history again.
+    private(set) var version = 0
+    /// Longer addresses (huge query strings) aren't kept in the history or the saved session.
+    static let maxURL = 4096
     private let file = supportDir.appendingPathComponent("history.json")
     /// One write after another, in order: a clear is never overwritten by an older save finishing late.
     private let io = DispatchQueue(label: "sfwb.history")
     init() {
-        if let d = try? Data(contentsOf: file), let e = try? JSONDecoder().decode([Entry].self, from: d) { entries = e }
+        entries = readKept(file) { try JSONDecoder().decode([Entry].self, from: $0) } ?? []
     }
     func add(url: URL, title: String) {
-        guard let s = url.scheme, s == "http" || s == "https" else { return }
+        guard let s = url.scheme, s == "http" || s == "https", url.absoluteString.count <= History.maxURL else { return }
         if let last = entries.last, last.url == url.absoluteString { entries[entries.count - 1].title = title; save(); return }
         entries.append(Entry(url: url.absoluteString, title: title, date: Date()))
         if entries.count > 5000 { entries.removeFirst(entries.count - 5000) }
@@ -88,7 +92,7 @@ final class History {
     /// Adds visits from another browser, newest kept when over the cap.
     func merge(_ visits: [ImportedVisit]) {
         let have = Set(entries.map(\.url))
-        entries += visits.filter { !have.contains($0.url) && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) }
+        entries += visits.filter { !have.contains($0.url) && ($0.url.hasPrefix("http://") || $0.url.hasPrefix("https://")) && $0.url.count <= History.maxURL }
             .map { Entry(url: $0.url, title: $0.title, date: $0.date) }
         entries.sort { $0.date < $1.date }
         if entries.count > 5000 { entries.removeFirst(entries.count - 5000) }
@@ -698,7 +702,18 @@ final class TabView: NSView {
     let label = NSTextField(labelWithString: "")
     let close: NSButton
     var onSelect: () -> Void = {}
-    var selected = false { didSet { needsDisplay = true; setAccessibilityValue(selected ? 1 : 0); setAccessibilitySelected(selected) } }
+    var selected = false {
+        didSet { guard selected != oldValue else { return }; needsDisplay = true; setAccessibilityValue(selected ? 1 : 0); setAccessibilitySelected(selected) }
+    }
+    var title: String {
+        get { label.stringValue }
+        set {
+            guard newValue != label.stringValue else { return }
+            label.stringValue = newValue
+            setAccessibilityLabel(newValue)
+            close.setAccessibilityLabel("Close \(newValue)")
+        }
+    }
     private var closeAction: () -> Void = {}
 
     init(title: String, onClose: @escaping () -> Void) {
@@ -710,10 +725,7 @@ final class TabView: NSView {
         setAccessibilityElement(true)
         setAccessibilityRole(.radioButton)
         setAccessibilityRoleDescription("tab")
-        setAccessibilityLabel(title)
-        close.setAccessibilityLabel("Close \(title)")
         close.toolTip = "Close tab"
-        label.stringValue = title
         label.font = .systemFont(ofSize: 11)
         label.lineBreakMode = .byTruncatingTail
         label.cell?.truncatesLastVisibleLine = true
@@ -735,6 +747,7 @@ final class TabView: NSView {
             label.centerYAnchor.constraint(equalTo: centerYAnchor),
             heightAnchor.constraint(equalToConstant: 22),
         ])
+        self.title = title
         let w = widthAnchor.constraint(equalToConstant: 170); w.priority = .defaultLow; w.isActive = true
         widthAnchor.constraint(lessThanOrEqualToConstant: 200).isActive = true
         widthAnchor.constraint(greaterThanOrEqualToConstant: 44).isActive = true
@@ -760,6 +773,13 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     var web: WKWebView { tabs[current] }
     var observers: [ObjectIdentifier: [NSKeyValueObservation]] = [:]
     lazy var subtitles = SubtitleOverlay(owner: self)
+    /// Each tab's button in the tab strip, kept so a new title changes only its label.
+    var tabViews: [ObjectIdentifier: TabView] = [:]
+    /// Pages asked for while the VPN is connecting: they load once it's up, never without it.
+    var heldLoads: [ObjectIdentifier: URL] = [:]
+    /// Tabs whose page stopped (its process ended), and when each was last reloaded for it.
+    var stopped: Set<ObjectIdentifier> = []
+    var revivals: [ObjectIdentifier: [Date]] = [:]
 
     let stage = NSView()
     let bar = DragView()
@@ -813,10 +833,6 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         pin(stage, in: root)
         buildBar(in: root)
         buildFindBar(in: root)
-        // Poll the pointer: works while another app is active, where mouse-moved events don't arrive.
-        // Common modes: it also runs during a drag, so dragging a link to the top edge shows the bookmarks bar.
-        hoverTimer = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.pollPointer() }
-        RunLoop.main.add(hoverTimer!, forMode: .common)
         // A double-click on an empty part of the top bar does what it does on a title bar.
         clickMonitor = NSEvent.addLocalMonitorForEvents(matching: .leftMouseDown) { [weak self] e in
             guard let self, e.clickCount == 2, e.window === self.window, let root = self.window?.contentView,
@@ -838,6 +854,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         NotificationCenter.default.addObserver(self, selector: #selector(applyBookmarksBar), name: .sfwbBookmarksBar, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateStar), name: .sfwbBookmarks, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(updateSubtitles), name: .sfwbSubtitles, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(routeChanged), name: .sfwbRoute, object: nil)
         if !w.setFrameUsingName("SFWBMain") { w.center() }
         w.setFrameAutosaveName("SFWBMain")
 
@@ -867,7 +884,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         v.navigationDelegate = self
         v.uiDelegate = self
         observers[ObjectIdentifier(v)] = [
-            v.observe(\.title) { [weak self] _, _ in self?.tabsChanged() },
+            v.observe(\.title) { [weak self, weak v] _, _ in if let v { self?.titleChanged(v) } },
             v.observe(\.url) { [weak self, weak v] _, _ in if v === self?.web { self?.showURL() } },
         ]
         return v
@@ -893,7 +910,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         let i = index ?? tabs.count
         tabs.insert(v, at: i)
         if i <= current && tabs.count > 1 && !sel { current += 1 }
-        if let url { v.load(URLRequest(url: url)) }
+        if let url { load(url, in: v) }
         if sel { select(i) } else { tabsChanged() }
         return v
     }
@@ -906,16 +923,39 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         showURL()
         tabsChanged()
         subtitles.update()
-        if web.url == nil { focusAddress() } else { window?.makeFirstResponder(web) }
+        revive(web)
+        if web.url == nil && heldLoads[ObjectIdentifier(web)] == nil { focusAddress() } else { window?.makeFirstResponder(web) }
+    }
+
+    /// Loads an address in a tab; while the VPN is connecting, holds it until the VPN is up.
+    func load(_ url: URL, in v: WKWebView) {
+        if NetworkRoute.holds(url) {
+            heldLoads[ObjectIdentifier(v)] = url
+            if v === web { showURL() }
+            titleChanged(v)
+        } else {
+            heldLoads[ObjectIdentifier(v)] = nil
+            v.load(URLRequest(url: url))
+        }
+    }
+    @objc func routeChanged() {
+        guard !NetworkRoute.held, !heldLoads.isEmpty else { return }
+        let waiting = heldLoads
+        heldLoads = [:]
+        for v in tabs { if let u = waiting[ObjectIdentifier(v)] { v.load(URLRequest(url: u)) } }
     }
 
     func closeTab(_ i: Int) {
         guard tabs.indices.contains(i) else { return }
-        let v = tabs[i]
-        if let u = v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
+        let v = tabs[i], id = ObjectIdentifier(v)
+        if let u = heldLoads[id] ?? v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
         v.stopLoading()
         v.pauseAllMediaPlayback(completionHandler: nil)
-        observers[ObjectIdentifier(v)] = nil
+        observers[id] = nil
+        tabViews[id] = nil
+        heldLoads[id] = nil
+        stopped.remove(id)
+        revivals[id] = nil
         tabs.remove(at: i)
         v.removeFromSuperview()
         if tabs.isEmpty { window?.close(); return }
@@ -923,30 +963,43 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         select(current)
     }
 
+    func tabTitle(_ v: WKWebView) -> String {
+        (v.title?.isEmpty == false ? v.title! : (v.url ?? heldLoads[ObjectIdentifier(v)])?.host) ?? "New Tab"
+    }
+    /// A page's title changed: only its tab's label changes.
+    func titleChanged(_ v: WKWebView) { tabViews[ObjectIdentifier(v)]?.title = tabTitle(v) }
+    lazy var newTabButton = button("plus", "New tab (⌘T)", #selector(newTab))
+    lazy var tabSpacer: NSView = { let v = NSView(); v.setContentHuggingPriority(.init(1), for: .horizontal); return v }()
+
+    /// Tabs added, closed, moved or selected: the strip keeps each tab's button and rearranges them only when the order changed.
     func tabsChanged() {
-        tabRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
-        for (i, v) in tabs.enumerated() {
-            let title = (v.title?.isEmpty == false ? v.title! : v.url?.host) ?? "New Tab"
-            let t = TabView(title: title) { [weak self, weak v] in
-                if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.closeTab(idx) }
-            }
-            t.selected = i == current
-            t.onSelect = { [weak self, weak v] in
-                if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.select(idx) }
-            }
-            t.menu = tabBarMenu
-            tabRow.addArrangedSubview(t)
+        let views = tabs.map { v in
+            tabViews[ObjectIdentifier(v)] ?? {
+                let t = TabView(title: tabTitle(v)) { [weak self, weak v] in
+                    if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.closeTab(idx) }
+                }
+                t.onSelect = { [weak self, weak v] in
+                    if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.select(idx) }
+                }
+                t.menu = tabBarMenu
+                tabViews[ObjectIdentifier(v)] = t
+                return t
+            }()
         }
-        tabRow.addArrangedSubview(button("plus", "New tab (⌘T)", #selector(newTab)))
-        let spacer = NSView(); spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-        tabRow.addArrangedSubview(spacer)
+        let row: [NSView] = views + [newTabButton, tabSpacer]
+        if tabRow.arrangedSubviews != row {
+            tabRow.arrangedSubviews.forEach { $0.removeFromSuperview() }
+            row.forEach(tabRow.addArrangedSubview)
+        }
+        for (i, t) in views.enumerated() { t.selected = i == current; t.title = tabTitle(tabs[i]) }
         window?.title = appName   // never the page's title: the Dock, Mission Control and the Window menu show it
         (NSApp.delegate as? AppDelegate)?.saveSession()
     }
 
     /// The tabs worth restoring (web pages), and which of them is selected.
     var sessionTabs: (urls: [String], selected: Int?) {
-        let kept = tabs.enumerated().compactMap { i, v in v.url.map { (i, $0.absoluteString) } }.filter { $0.1.hasPrefix("http") }
+        let kept = tabs.enumerated().compactMap { i, v in (heldLoads[ObjectIdentifier(v)] ?? v.url).map { (i, $0.absoluteString) } }
+            .filter { $0.1.hasPrefix("http") && $0.1.count <= History.maxURL }
         return (kept.map(\.1), kept.firstIndex { $0.0 == current })
     }
 
@@ -983,7 +1036,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     @objc func showHistory() { showPage(historyURL, html: History.shared.html()) }
     @objc func showBookmarks() { BookmarkManager.opener = { [weak self] u, t in self?.open(u, newTab: t) }; BookmarkManager.show() }
     func open(_ u: URL, newTab: Bool) {
-        if newTab { addTab(u, select: false, at: current + 1) } else { web.load(URLRequest(url: u)); window?.makeFirstResponder(web) }
+        if newTab { addTab(u, select: false, at: current + 1) } else { load(u, in: web); window?.makeFirstResponder(web) }
     }
     @objc func toggleBookmarksBar() { BookmarkBar.shown.toggle() }
     @objc func applyBookmarksBar() {
@@ -1243,6 +1296,22 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
 
     // MARK: hover reveal
+    /// Polls the pointer while the window can be seen: works while another app is active, where mouse-moved events
+    /// don't arrive. Stopped while the window is minimized, hidden, covered by the panic page or out of sight.
+    func updatePointerPoll() {
+        let want = cover == nil && window?.occlusionState.contains(.visible) == true
+        if want, hoverTimer == nil {
+            let t = Timer(timeInterval: 0.08, repeats: true) { [weak self] _ in self?.pollPointer() }
+            t.tolerance = 0.03
+            // Common modes: it also runs during a drag, so dragging a link to the top edge shows the bookmarks bar.
+            RunLoop.main.add(t, forMode: .common)
+            hoverTimer = t
+        } else if !want {
+            hoverTimer?.invalidate()
+            hoverTimer = nil
+        }
+    }
+    func windowDidChangeOcclusionState(_ n: Notification) { updatePointerPoll() }
     func pollPointer() {
         guard cover == nil, let w = window, w.isVisible, let v = w.contentView else { return }
         let p = w.mouseLocationOutsideOfEventStream
@@ -1339,7 +1408,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         guard !tabs.isEmpty else { return }
         updateShield()
         updateStar()
-        let u = web.url
+        let u = heldLoads[ObjectIdentifier(web)] ?? web.url
         urlField.stringValue = (u == nil || u?.absoluteString == "about:blank") ? "" : u!.absoluteString
     }
     @objc func go() {
@@ -1351,7 +1420,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
             s = (s.contains(".") && !s.contains(" ")) ? "https://" + s
                 : "https://www.google.com/search?q=" + (s.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? s)
         }
-        if let u = URL(string: s) { web.load(URLRequest(url: u)) }
+        if let u = URL(string: s) { load(u, in: web) }
         window?.makeFirstResponder(web)
         scheduleHide()
     }
@@ -1419,6 +1488,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
             pin(v, in: root)
         }
         cover = v
+        updatePointerPoll()
         subtitles.update()
         alphaBeforeCover = window?.alphaValue ?? 1
         window?.alphaValue = 1
@@ -1430,6 +1500,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         guard let v = cover else { return }
         if v === readyCover { v.isHidden = true } else { v.removeFromSuperview() }
         cover = nil
+        updatePointerPoll()
         window?.alphaValue = alphaBeforeCover
         subtitles.update()
         window?.makeFirstResponder(web)
@@ -1452,7 +1523,16 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         if let u = webView.url { History.shared.add(url: u, title: webView.title ?? "") }
         Favicons.capture(webView)
-        tabsChanged()
+        titleChanged(webView)
+        (NSApp.delegate as? AppDelegate)?.saveSession()
+    }
+    func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+        stopped.remove(ObjectIdentifier(webView))
+        if webView === web { stoppedNote.removeFromSuperview() }
+    }
+    /// A page asked for while the VPN is down (a link, a redirect) fails at the held route: it loads once the VPN is up.
+    func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
+        if let u = (error as NSError).userInfo[NSURLErrorFailingURLErrorKey] as? URL, NetworkRoute.holds(u) { heldLoads[ObjectIdentifier(webView)] = u }
     }
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
@@ -1494,7 +1574,39 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         scheduleHide()
         return v
     }
-    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) { webView.reload() }
+    /// A page's process ended (it crashed or used too much memory): the tab reloads when it's the one on screen.
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        stopped.insert(ObjectIdentifier(webView))
+        if webView === web { revive(webView) }
+    }
+    /// Reloads a stopped page, at most 3 times a minute: a page that keeps stopping waits for a click instead.
+    func revive(_ v: WKWebView) {
+        let id = ObjectIdentifier(v)
+        stoppedNote.removeFromSuperview()
+        guard stopped.contains(id) else { return }
+        let recent = (revivals[id] ?? []).filter { $0.timeIntervalSinceNow > -60 }
+        guard recent.count < 3 else {
+            revivals[id] = recent
+            stoppedNote.translatesAutoresizingMaskIntoConstraints = false
+            stage.addSubview(stoppedNote)
+            NSLayoutConstraint.activate([stoppedNote.centerXAnchor.constraint(equalTo: stage.centerXAnchor),
+                                         stoppedNote.centerYAnchor.constraint(equalTo: stage.centerYAnchor)])
+            return
+        }
+        revivals[id] = recent + [Date()]
+        stopped.remove(id)
+        v.reload()
+    }
+    lazy var stoppedNote: NSButton = {
+        let b = NSButton(title: "This page stopped. Click to reload.", target: self, action: #selector(reloadStopped))
+        b.bezelStyle = .rounded
+        return b
+    }()
+    @objc func reloadStopped() {
+        stoppedNote.removeFromSuperview()
+        stopped.remove(ObjectIdentifier(web))
+        web.reload()
+    }
 
     // The opaque subtitle copy goes the moment the window does, and comes back with it.
     func windowWillMiniaturize(_ n: Notification) { subtitles.hide() }
@@ -1505,6 +1617,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     func windowWillClose(_ n: Notification) {
         subtitles.hide()
         hoverTimer?.invalidate()
+        hoverTimer = nil
         if let m = clickMonitor { NSEvent.removeMonitor(m) }
         FolderPanel.closeAll()
         let app = NSApp.delegate as? AppDelegate
@@ -1542,9 +1655,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         ScreenShare.install
         Plugins.prepare()
         DNSProxy.shared.apply()
-        // Pages open once the ad-blocking rules are in place, so the first page is covered too.
-        // The VPN (when on) is connected first, so no page goes out without it; it gives up after a few seconds.
-        VPN.shared.restart { AdBlock.start {
+        // The VPN (when on) starts connecting; until it's up, pages are held, so none goes out without it. The window
+        // doesn't wait for it: its pages load once the tunnel is up.
+        VPN.shared.restart {}
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { _ in
+            VPN.shared.wake()
+            DNSProxy.shared.recheck()
+        }
+        // Pages open once the ad-blocking rules compiled last time are looked up (a moment), so the first page is covered too.
+        AdBlock.start {
             FastDownloads.shared.start()
             if self.controllers.isEmpty {
                 let urls = (defaults.stringArray(forKey: "lastTabs") ?? []).compactMap(URL.init(string:))
@@ -1552,7 +1671,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             }
             if !defaults.bool(forKey: "importOffered") { Importer.run(firstLaunch: true) }
             if defaults.bool(forKey: "panicSetUp"), Shortcut.saved != nil { self.registerPanic() } else { PanicSettingsView.firstLaunch() }
-        } }
+        }
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }

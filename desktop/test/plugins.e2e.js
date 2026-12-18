@@ -13,6 +13,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
+const localEnv = require('./env');
 
 const DIR = path.join(__dirname, '..');
 const MAIN = path.join(DIR, 'main.js');
@@ -78,7 +79,7 @@ const server = http.createServer((req, res) => {
   async function launch(urls = [U('/page.html')]) {
     app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')),
       args: [DIR, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', ...urls],
-      env: { ...process.env, SFWB_USER_DATA: userData, SFWB_DOWNLOADS: downloads, SFWB_HELPERS: HELPERS, SFWB_LISTS: U('/none.txt') } });
+      env: localEnv(userData, { SFWB_DOWNLOADS: downloads, SFWB_HELPERS: HELPERS, SFWB_LISTS: U('/none.txt') }) });
     M = (body, arg) => app.evaluate(new Function('electron', 'arg', `const { BaseWindow, BrowserWindow, session, webContents } = electron;
       const main = process.mainModule.require(${JSON.stringify(MAIN)}), fast = main.plugins.official('fast-downloads');
       const w = main.wins()[0], page = name => BrowserWindow.getAllWindows().find(b => b.webContents.getURL().startsWith('sfwb://' + name));

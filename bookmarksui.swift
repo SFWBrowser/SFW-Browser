@@ -50,7 +50,7 @@ enum Favicons {
     /// Saves the icon of a bookmarked page that has none yet.
     static func capture(_ web: WKWebView) {
         guard let u = web.url, u.scheme == "http" || u.scheme == "https", let h = u.host?.lowercased(), !tried.contains(h),
-              Bookmarks.shared.links.contains(where: { host($0.url) == h }),
+              Bookmarks.shared.has(host: h),
               !FileManager.default.fileExists(atPath: dir.appendingPathComponent(h + ".png").path) else { return }
         tried.insert(h)
         web.callAsyncJavaScript(script, arguments: [:], in: nil, in: .defaultClient) { r in

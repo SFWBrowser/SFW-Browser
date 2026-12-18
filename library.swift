@@ -14,29 +14,35 @@ enum Completion {
         if s.hasPrefix("www.") { s.removeFirst(4) }
         return s
     }
-    /// Candidate URLs: bookmarks first, then history, newest first.
-    static func candidates() -> [String] {
-        Bookmarks.shared.links.compactMap(\.url) + History.shared.entries.reversed().map(\.url)
+    /// A candidate address: as it was, without its scheme and "www.", and that lowercased, whole and up to the first "/".
+    struct Candidate {
+        let url: String, bare: String, lower: String, site: String, siteLower: String
+        init(_ u: String) {
+            url = u; bare = Completion.bare(u); lower = bare.lowercased(); site = String(bare.prefix { $0 != "/" }); siteLower = site.lowercased()
+        }
+    }
+    /// Bookmarks first, then history, newest first. Each part is made again only after it changed, not on every keystroke.
+    private static var marks: (version: Int, list: [Candidate]) = (-1, []), visits: (version: Int, list: [Candidate]) = (-1, [])
+    static func candidates() -> FlattenSequence<[[Candidate]]> {
+        if marks.version != Bookmarks.shared.version { marks = (Bookmarks.shared.version, Bookmarks.shared.links.compactMap { $0.url.map(Candidate.init) }) }
+        if visits.version != History.shared.version { visits = (History.shared.version, History.shared.entries.reversed().map { Candidate($0.url) }) }
+        return [marks.list, visits.list].joined()
     }
     /// The rest of what's being typed: a site name first, a full address when the typing has a "/".
     static func complete(_ typed: String) -> String? {
         let t = typed.lowercased()
         guard !t.isEmpty, !t.contains(" ") else { return nil }
-        for u in candidates() {
-            let b = bare(u)
-            let target = t.contains("/") ? b : String(b.prefix { $0 != "/" })
-            if target.lowercased().hasPrefix(t), target.count > t.count { return String(target.dropFirst(t.count)) }
+        let full = t.contains("/")
+        for c in candidates() {
+            let (target, lower) = full ? (c.bare, c.lower) : (c.site, c.siteLower)
+            if lower.hasPrefix(t), target.count > t.count { return String(target.dropFirst(t.count)) }
         }
         return nil
     }
     /// The full address a completed text stands for, keeping http where the site uses it.
     static func url(for text: String) -> URL? {
         let t = text.lowercased()
-        for u in candidates() {
-            let b = bare(u).lowercased()
-            if b == t || b == t + "/" { return URL(string: u) }
-        }
-        return nil
+        return candidates().first { $0.lower == t || $0.lower == t + "/" }.flatMap { URL(string: $0.url) }
     }
 }
 

@@ -9,7 +9,7 @@ const check = (ok, what) => { console.log((ok ? 'ok   ' : 'FAIL ') + what); if (
 async function run(mode, url) {
   const data = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-vpn-'));
   fs.writeFileSync(path.join(data, 'settings.json'), JSON.stringify({ importOffered: true, panicSetUp: true, panicShortcut: 'Alt+Shift+Z', vpn: mode }));
-  const app = await _electron.launch({ executablePath: require(path.join(__dirname, '..', 'node_modules', 'electron')), args: [path.join(__dirname, '..')], env: { ...process.env, SFWB_USER_DATA: data } });
+  const app = await _electron.launch({ executablePath: require(path.join(__dirname, '..', 'node_modules', 'electron')), args: [path.join(__dirname, '..')], env: { ...process.env, SFWB_USER_DATA: data, SFWB_HEADLESS: '1' } });
   await app.firstWindow({ timeout: 90000 });
   // The window opens at once; until the tunnel is up, requests fail on purpose (nothing goes out around it).
   let text = '', blocked = false;

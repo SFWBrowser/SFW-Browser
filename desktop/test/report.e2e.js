@@ -8,6 +8,7 @@ const os = require('node:os');
 const path = require('node:path');
 const http = require('node:http');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
+const localEnv = require('./env');
 
 const DIR = path.join(__dirname, '..');
 const VERSION = require(path.join(DIR, 'package.json')).version;
@@ -46,7 +47,7 @@ const server = http.createServer((req, res) => {
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ importOffered: true, panicSetUp: true, panicShortcut: 'Alt+Shift+Z', vpn: 'off', adblock: false }));
   const app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')),
     args: [DIR, '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', PAGE],
-    env: { ...process.env, SFWB_USER_DATA: userData, SFWB_REPORT_URL: `http://127.0.0.1:${PORT}/api/report` } });
+    env: localEnv(userData, { SFWB_REPORT_URL: `http://127.0.0.1:${PORT}/api/report` }) });
   const M = (fn, arg) => app.evaluate(fn, arg);
   const MAIN = path.join(DIR, 'main.js');
   const reportWin = `BrowserWindow.getAllWindows().find(w => w.webContents.getURL().startsWith('sfwb://report'))`;

@@ -2,7 +2,7 @@
 // (userspace WireGuard, ISC licence), or Tor through the bundled Tor. Both offer a local SOCKS5 proxy the browser uses,
 // and a local HTTP proxy (CONNECT) for helpers that can't speak SOCKS, such as aria2 for Fast Downloads.
 const { app } = require('electron');
-const { spawn } = require('child_process');
+const { spawn, execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
 const net = require('net');
@@ -23,8 +23,13 @@ const helper = name => {
   return fs.existsSync(p) ? p : null;
 };
 
+// SFWB_LOCAL_ONLY, for the tests: nothing leaves this computer. WARP registers at and connects to 127.0.0.1 (where
+// nothing answers), and Tor never goes online.
+const LOCAL = !!process.env.SFWB_LOCAL_ONLY;
+
 let child = null, port = 0, httpPort = 0, status = 'Off', down = false, stopping = false, onChange = () => {}, session = null, getMode = () => 'warp', getDNS = () => '1.1.1.1';
 const dir = () => app.getPath('userData');
+const pidFile = () => path.join(dir(), 'vpn-helper.pid');
 const off = () => !MODES.some(m => m.id === getMode() && m.id !== 'off');
 
 function freePort() {
@@ -44,7 +49,7 @@ async function warpAccount() {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch {}
   const { publicKey, privateKey } = crypto.generateKeyPairSync('x25519');
   const raw = (k, type) => k.export({ format: 'der', type }).subarray(-32).toString('base64');
-  const r = await fetch('https://api.cloudflareclient.com/v0a2158/reg', {
+  const r = await fetch(LOCAL ? 'http://127.0.0.1:9/v0a2158/reg' : 'https://api.cloudflareclient.com/v0a2158/reg', {
     method: 'POST',
     headers: { 'content-type': 'application/json; charset=UTF-8', 'user-agent': 'okhttp/3.12.1', 'cf-client-version': 'a-6.30-3596' },
     body: JSON.stringify({ key: raw(publicKey, 'spki'), install_id: '', fcm_token: '', tos: new Date().toISOString(), model: 'PC', type: 'Android', locale: 'en_US' }),
@@ -60,6 +65,22 @@ async function warpAccount() {
   return acct;
 }
 
+/** The helper a browser that was killed or crashed left running, ended on the next start. Tor and aria2 are told the
+ *  browser's process id and end with it; wireproxy can't be. */
+function endStale() {
+  let pid = 0;
+  try { pid = Number(fs.readFileSync(pidFile(), 'utf8')); fs.rmSync(pidFile()); } catch {}
+  if (!Number.isInteger(pid) || pid <= 0) return;
+  try {
+    // Only if that process is still the helper: process ids are reused.
+    const name = process.platform === 'win32'
+      ? execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { windowsHide: true }).toString()
+      : execFileSync('ps', ['-p', String(pid), '-o', 'comm=']).toString();
+    if (/(^|[\\/"])(wireproxy|tor)(\.exe)?("|\s*$)/m.test(name)) process.kill(pid);
+  } catch {}
+}
+
+let retryTimer = null, fails = 0;
 function launch(bin, args, onOutput) {
   stopping = false;
   // Linux Tor needs its own libcrypto and libevent, which sit next to it.
@@ -69,11 +90,17 @@ function launch(bin, args, onOutput) {
   // Could not start it at all (blocked by an antivirus, say): no exit code, so mark it.
   p.failed = false;
   p.on('error', () => { p.failed = true; });
+  const started = Date.now();
+  try { if (p.pid) fs.writeFileSync(pidFile(), String(p.pid)); } catch {}
   p.on('exit', () => {
+    try { if (fs.readFileSync(pidFile(), 'utf8') === String(p.pid)) fs.rmSync(pidFile()); } catch {}
     if (stopping || child !== p) return;
-    // The tunnel died on its own: hold the pages and try again shortly.
+    // The tunnel died on its own: hold the pages and try again shortly, then less often while it keeps dying (3 s, 6 s,
+    // 12 s … a minute). One that ran for a minute starts that over.
     child = null; port = httpPort = 0; down = true; status = 'Reconnecting… Pages wait until the VPN is back.'; apply(); onChange();
-    setTimeout(() => { if (!child && !off()) restart(); }, 3000);
+    if (Date.now() - started > 60000) fails = 0;
+    clearTimeout(retryTimer);
+    retryTimer = setTimeout(() => { if (!child && !off()) restart(); }, Math.min(60000, 3000 * 2 ** fails++));
   });
   child = p;
   return p;
@@ -90,7 +117,8 @@ async function startWARP() {
   const g = generation;   // a newer restart() makes this attempt stale: it must not launch anything
   const acct = await warpAccount();
   const host = acct.endpoint.split(':')[0];
-  const tries = [...new Set([acct.endpoint, ...WARP_PORTS.map(n => `${host}:${n}`), ...WARP_HOSTS.map(h => `${h}:2408`)])];
+  const tries = [...new Set([acct.endpoint, ...WARP_PORTS.map(n => `${host}:${n}`), ...WARP_HOSTS.map(h => `${h}:2408`)]
+    .map(e => LOCAL ? '127.0.0.1:' + e.split(':').pop() : e))];
   for (const endpoint of tries) {
     const ports = await tryWARP(bin, acct, endpoint, g);
     if (ports) {
@@ -125,14 +153,24 @@ async function tryWARP(bin, acct, endpoint, g) {
   return null;
 }
 
-/** While connected: when pings through the tunnel stop for about 30 seconds, connect again. */
+/** While connected: when pings through the tunnel stop for about 30 seconds, connect again. After sleep (wake()), at
+ *  once: three checks 2 seconds apart. */
+let checkNow = null;
 function watch(p, info) {
   let misses = 0;
-  const t = setInterval(async () => {
+  const check = async () => {
     if (child !== p) return clearInterval(t);
     misses = await get(`http://127.0.0.1:${info}/readyz`) === 200 ? 0 : misses + 1;
     if (misses >= 3 && child === p) { clearInterval(t); down = true; status = 'Reconnecting… Pages wait until the VPN is back.'; onChange(); restart(); }
-  }, 10000);
+  };
+  const t = setInterval(check, 10000);
+  checkNow = async () => { for (let i = 0; i < 3 && child === p && misses < 3; i++) { if (i) await sleep(2000); await check(); if (!misses) return; } };
+}
+
+/** The computer woke up: a tunnel that's up is checked now; one that's down, waiting to try again, tries now. */
+function wake() {
+  if (off()) return;
+  if (!child && down) { clearTimeout(retryTimer); restart(); } else if (port && checkNow) checkNow();
 }
 
 async function startTor() {
@@ -146,7 +184,8 @@ async function startTor() {
   let ready = false, tail = '';
   const p = launch(bin, ['--SocksPort', `127.0.0.1:${socks}`, '--HTTPTunnelPort', `127.0.0.1:${http}`, '--DataDirectory', data, '--ClientOnly', '1',
     '--Log', 'notice stdout', '--AvoidDiskWrites', '1',
-    '__OwningControllerProcess', String(process.pid)],   // Tor exits by itself if the browser is killed
+    '__OwningControllerProcess', String(process.pid),   // Tor exits by itself if the browser is killed
+    ...LOCAL ? ['--DisableNetwork', '1'] : []],
     d => { tail = (tail + d).slice(-4096); if (tail.includes('Bootstrapped 100%')) ready = true; });
   // Ready when Tor reports "Bootstrapped 100%"; the first start builds its circuits, so allow a minute.
   for (const end = Date.now() + 60000; Date.now() < end;) {
@@ -209,9 +248,10 @@ async function restart() {
 /** Before the first page: with the VPN on, every request waits on a proxy that answers nothing until restart() decides. */
 function hold(s, opts) {
   session = s; getMode = opts.mode; getDNS = opts.dns; onChange = opts.changed;
+  endStale();
   return off() ? Promise.resolve() : session.setProxy({ proxyRules: HOLD, proxyBypassRules: '<local>' });
 }
 
 /** down: the VPN is on but its tunnel isn't up (it failed, or dropped and is reconnecting), so pages are held. */
 /** httpPort: the tunnel's local HTTP proxy while it is up, else 0; off: whether the VPN is turned off. */
-module.exports = { MODES, hold, restart, stop, status: () => status, running: () => port !== 0, down: () => down, httpPort: () => httpPort, off, helper };
+module.exports = { MODES, hold, restart, stop, wake, status: () => status, running: () => port !== 0, down: () => down, httpPort: () => httpPort, off, helper };

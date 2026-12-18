@@ -20,7 +20,7 @@ enum AdBlock {
 
     static var enabled: Bool {
         get { defaults.object(forKey: "adblock") as? Bool ?? true }
-        set { defaults.set(newValue, forKey: "adblock"); changed() }
+        set { defaults.set(newValue, forKey: "adblock"); changed(); if newValue { updateIfOld() } }
     }
     static var allowed: Set<String> {
         get { Set(defaults.stringArray(forKey: "adblockAllow") ?? []) }
@@ -82,41 +82,73 @@ enum AdBlock {
         }
         group.notify(queue: .main) {
             lists = found
+            incomplete = found.count < ids.count
             status = found.isEmpty ? "Not loaded yet" : "Up to date"
             changed()
             ready()
-            if found.count < ids.count || found.isEmpty || Date().timeIntervalSince(lastUpdate ?? .distantPast) > refreshEvery
-                || defaults.integer(forKey: "adblockConverter") != converterVersion { update() }
+            updateIfOld()
         }
     }
+    /// Some of the lists compiled last time are gone.
+    private static var incomplete = false
 
+    /// Refreshes the lists when they're missing or old; never while the ad blocker is off.
+    static func updateIfOld() {
+        guard enabled else { return }
+        if incomplete || lists.isEmpty || Date().timeIntervalSince(lastUpdate ?? .distantPast) > refreshEvery
+            || defaults.integer(forKey: "adblockConverter") != converterVersion { update() }
+    }
+
+    private static var routeWait: NSObjectProtocol?
     /// Downloads the lists, converts and compiles them, then swaps them in.
     static func update() {
         guard !updating else { return }
+        // The lists take the pages' route (through the VPN when it's on): while the VPN is connecting, wait for it
+        // rather than download without it.
+        let first = URL(string: sources[0].url)!
+        if NetworkRoute.holds(first) {
+            guard routeWait == nil else { return }
+            status = "Waiting for the VPN"
+            changed()
+            routeWait = NotificationCenter.default.addObserver(forName: .sfwbRoute, object: nil, queue: .main) { _ in
+                guard !NetworkRoute.holds(first), let w = routeWait else { return }
+                NotificationCenter.default.removeObserver(w)
+                routeWait = nil
+                if enabled { update() }
+            }
+            return
+        }
         updating = true
         status = "Updating…"
         changed()
-        // The lists take the pages' route (through the VPN when it's on); while the VPN is chosen but down there is no
-        // session, and the copies from last time are used rather than download without it.
-        let session = NetworkRoute.session(for: URL(string: sources[0].url)!)
+        let session = NetworkRoute.session(for: first)
         DispatchQueue.global(qos: .utility).async {
             defer { session?.finishTasksAndInvalidate() }
-            var texts: [(String, String)] = []
+            // One list at a time, converted and turned into rule text here, off the main thread; only the text is kept, so
+            // the downloaded list and its converted rules are freed before the next one.
+            var chunks: [(id: String, json: String)] = [], downloaded = false
             for s in sources {
                 let file = dir.appendingPathComponent(s.id + ".txt")
+                var text: String?
                 if let u = URL(string: s.url), let session, let d = fetch(u, session), let t = String(data: d, encoding: .utf8), t.contains("!") {
                     try? d.write(to: file, options: .atomic)
-                    texts.append((s.id, t))
-                } else if let t = try? String(contentsOf: file, encoding: .utf8) {
-                    texts.append((s.id, t))   // offline: the copy from last time
+                    text = t
+                } else {
+                    text = try? String(contentsOf: file, encoding: .utf8)   // offline: the copy from last time
+                }
+                guard let text else { continue }
+                downloaded = true
+                autoreleasepool {
+                    for (i, c) in FilterConverter.chunks(FilterConverter.convert(text)).enumerated() {
+                        if let j = json(c) { chunks.append(("sfwb-\(s.id)-\(i)", j)) }
+                    }
                 }
             }
-            var chunks: [(String, [FilterConverter.Rule])] = []
-            for (id, t) in texts {
-                for (i, c) in FilterConverter.chunks(FilterConverter.convert(t)).enumerated() { chunks.append(("sfwb-\(id)-\(i)", c)) }
-            }
-            DispatchQueue.main.async { compileAll(chunks, downloaded: !texts.isEmpty) }
+            DispatchQueue.main.async { compileAll(chunks, downloaded: downloaded) }
         }
+    }
+    private static func json(_ r: [FilterConverter.Rule]) -> String? {
+        (try? JSONSerialization.data(withJSONObject: r)).flatMap { String(data: $0, encoding: .utf8) }
     }
 
     private static func fetch(_ u: URL, _ session: URLSession) -> Data? {
@@ -130,12 +162,12 @@ enum AdBlock {
         return out
     }
 
-    private static func compileAll(_ chunks: [(String, [FilterConverter.Rule])], downloaded: Bool) {
+    private static func compileAll(_ chunks: [(id: String, json: String)], downloaded: Bool) {
         var compiled: [String: WKContentRuleList] = [:]
         let group = DispatchGroup()
-        for (id, rules) in chunks {
+        for (id, j) in chunks {
             group.enter()
-            compile(id, rules) { l in if let l { compiled[id] = l }; group.leave() }
+            compile(id, j) { l in if let l { compiled[id] = l }; group.leave() }
         }
         group.notify(queue: .main) {
             updating = false
@@ -159,10 +191,7 @@ enum AdBlock {
     }
 
     /// Compiles one list; if WebKit refuses it, drops the rules it can't take by halving, so one bad rule costs only itself.
-    private static func compile(_ id: String, _ rules: [FilterConverter.Rule], done: @escaping (WKContentRuleList?) -> Void) {
-        func json(_ r: [FilterConverter.Rule]) -> String? {
-            (try? JSONSerialization.data(withJSONObject: r)).flatMap { String(data: $0, encoding: .utf8) }
-        }
+    private static func compile(_ id: String, _ j: String, done: @escaping (WKContentRuleList?) -> Void) {
         func good(_ r: [FilterConverter.Rule], _ out: @escaping ([FilterConverter.Rule]) -> Void) {
             guard let j = json(r) else { return out([]) }
             store.compileContentRuleList(forIdentifier: id + "-probe", encodedContentRuleList: j) { _, e in
@@ -172,9 +201,10 @@ enum AdBlock {
                 good(Array(r[..<m])) { a in good(Array(r[m...])) { b in out(a + b) } }
             }
         }
-        guard let j = json(rules) else { return done(nil) }
         store.compileContentRuleList(forIdentifier: id, encodedContentRuleList: j) { l, e in
             if let l { return done(l) }
+            // Rare: the rules again from the text, to find the ones WebKit refused.
+            guard let rules = (try? JSONSerialization.jsonObject(with: Data(j.utf8))) as? [FilterConverter.Rule] else { return done(nil) }
             good(rules) { kept in
                 store.removeContentRuleList(forIdentifier: id + "-probe") { _ in }
                 guard let j2 = json(kept), !kept.isEmpty else { return done(nil) }

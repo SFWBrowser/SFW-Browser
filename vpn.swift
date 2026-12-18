@@ -57,6 +57,7 @@ final class VPN {
         status = (mode == .tor ? "Connecting to Tor (can take up to a minute)… " : "Connecting… ") + VPN.held
         NetworkRoute.apply()
         changed()
+        starting = true
         DispatchQueue.global(qos: .userInitiated).async {
             let result = Result { mode == .tor ? try self.startTor(gen) : try self.startWARP(gen) }
             DispatchQueue.main.async {
@@ -65,6 +66,7 @@ final class VPN {
                     if case .success(let t) = result { t.process.terminate() }
                     return ready()
                 }
+                self.starting = false
                 switch result {
                 case .success(let t):
                     self.process = t.process
@@ -95,6 +97,8 @@ final class VPN {
         process = nil   // first, so its end isn't taken for a dropped tunnel
         socksPort = 0
         httpPort = 0
+        watched = 0
+        starting = false
         p?.terminate()
     }
 
@@ -118,23 +122,36 @@ final class VPN {
         let host = account.endpoint.split(separator: ":").first.map(String.init) ?? "162.159.192.1"
         var tries = [account.endpoint]
         for e in VPN.warpPorts.map({ "\(host):\($0)" }) + VPN.warpHosts.map({ "\($0):2408" }) where !tries.contains(e) { tries.append(e) }
-        for endpoint in tries {
-            guard isCurrent(gen) else { throw VPNError("replaced.") }
-            guard let t = try tryWARP(bin, account, endpoint, gen) else { continue }
-            if endpoint != account.endpoint {
-                account.endpoint = endpoint
-                let file = dir.appendingPathComponent("warp.json")
-                try? JSONEncoder().encode(account).write(to: file, options: .atomic)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        // All at once: the first endpoint that answers wins and the others stop, so a blocked network costs 4 seconds, not 30.
+        var won: (endpoint: String, tunnel: Tunnel)?, failure: Error?
+        let lock = NSLock(), group = DispatchGroup()
+        let settled = { lock.lock(); defer { lock.unlock() }; return won != nil }
+        for (i, endpoint) in tries.enumerated() {
+            DispatchQueue.global(qos: .userInitiated).async(group: group) {
+                let r = Result { try self.tryWARP(bin, account, endpoint, gen, i, stop: settled) }
+                lock.lock(); defer { lock.unlock() }
+                switch r {
+                case .success(let t?) where won == nil: won = (endpoint, t)
+                case .success(let t): t?.process.terminate()
+                case .failure(let e): failure = failure ?? e
+                }
             }
-            return t
         }
-        throw VPNError("Cloudflare WARP didn't answer (this network may block it).")
+        group.wait()
+        guard isCurrent(gen) else { won?.tunnel.process.terminate(); throw VPNError("replaced.") }
+        guard let won else { throw failure ?? VPNError("Cloudflare WARP didn't answer (this network may block it).") }
+        if won.endpoint != account.endpoint {
+            account.endpoint = won.endpoint
+            let file = dir.appendingPathComponent("warp.json")
+            try? JSONEncoder().encode(account).write(to: file, options: .atomic)
+            try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
+        }
+        return won.tunnel
     }
 
     /// One endpoint: ready once a ping to 1.1.1.1 comes back through the tunnel (wireproxy's /readyz with CheckAlive;
-    /// without CheckAlive it always says ready). Returns the tunnel, or nil after 4 seconds.
-    private func tryWARP(_ bin: URL, _ account: Account, _ endpoint: String, _ gen: Int) throws -> Tunnel? {
+    /// without CheckAlive it always says ready). Returns the tunnel, or nil after 4 seconds or once `stop` says another won.
+    private func tryWARP(_ bin: URL, _ account: Account, _ endpoint: String, _ gen: Int, _ n: Int, stop: () -> Bool) throws -> Tunnel? {
         let port = try VPN.freePort(), info = try VPN.freePort(), http = try VPN.freePort()
         let dns = DNSChoice.current.addresses.first ?? "1.1.1.1"
         let conf = """
@@ -159,15 +176,15 @@ final class VPN {
         [http]
         BindAddress = 127.0.0.1:\(http)
         """
-        // Each start its own file, so a replaced start still being set up can't overwrite the newer one's.
-        let file = dir.appendingPathComponent("warp-\(gen).conf")
+        // Each start and endpoint its own file, so a replaced start still being set up can't overwrite the newer one's.
+        let file = dir.appendingPathComponent("warp-\(gen)-\(n).conf")
         try conf.write(to: file, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: file.path)
         defer { try? FileManager.default.removeItem(at: file) }   // wireproxy has read it once ready, or has stopped
 
         let p = try launch(bin, ["-s", "-c", file.path, "-i", "127.0.0.1:\(info)"])
         let deadline = Date().addingTimeInterval(4)
-        while Date() < deadline && isCurrent(gen) {
+        while Date() < deadline && isCurrent(gen) && !stop() {
             if !p.isRunning { throw VPNError("the tunnel stopped.") }
             if VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200 { return Tunnel(process: p, port: port, http: http, info: info) }
             Thread.sleep(forTimeInterval: 0.25)
@@ -178,17 +195,37 @@ final class VPN {
 
     /// While connected: when pings through the tunnel stop for about 30 seconds, connect again.
     private func watch(_ p: Process, info: UInt16) {
-        var misses = 0
+        misses = 0
+        watched = info
         Timer.scheduledTimer(withTimeInterval: 10, repeats: true) { t in
             guard self.process === p else { return t.invalidate() }
-            DispatchQueue.global().async {
-                let ok = VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200
-                DispatchQueue.main.async {
-                    misses = ok ? 0 : misses + 1
-                    if misses >= 3, self.process === p { t.invalidate(); self.restart {}; self.status = "Reconnecting… " + VPN.held; self.changed() }
-                }
+            self.check(p, info)
+        }
+    }
+    private var misses = 0
+    /// The health-check address of the running WARP tunnel.
+    private var watched: UInt16 = 0
+    private func check(_ p: Process, _ info: UInt16) {
+        DispatchQueue.global().async {
+            let ok = VPN.httpStatus("http://127.0.0.1:\(info)/readyz") == 200
+            DispatchQueue.main.async {
+                guard self.process === p else { return }
+                self.misses = ok ? 0 : self.misses + 1
+                if self.misses >= 3 { self.restart {}; self.status = "Reconnecting… " + VPN.held; self.changed() }
             }
         }
+    }
+    /// Set while a start is under way, so a wake doesn't start another over it.
+    private var starting = false
+
+    /// The Mac woke up: the tunnel may have died while it slept. Check it now, three times two seconds apart, rather than
+    /// wait for the regular checks to miss for 30 seconds; a tunnel that is down and waiting to retry starts now.
+    func wake() {
+        guard NetworkRoute.supported, mode != .off, !starting else { return }
+        guard let p = process else { return restart {} }
+        guard watched != 0 else { return }   // Tor: it rebuilds its circuits by itself
+        misses = 0
+        for s in [0.0, 2, 4] { DispatchQueue.main.asyncAfter(deadline: .now() + s) { if self.process === p { self.check(p, self.watched) } } }
     }
 
     // MARK: Tor
@@ -246,7 +283,7 @@ final class VPN {
     /// The device registered with WARP on first use; kept in Application Support.
     private func warpAccount() throws -> Account {
         let file = dir.appendingPathComponent("warp.json")
-        if let d = try? Data(contentsOf: file), let a = try? JSONDecoder().decode(Account.self, from: d) { return a }
+        if let a = readKept(file, { try JSONDecoder().decode(Account.self, from: $0) }) { return a }
         let key = Curve25519.KeyAgreement.PrivateKey()
         let body: [String: Any] = [
             "key": key.publicKey.rawRepresentation.base64EncodedString(), "install_id": "", "fcm_token": "",
@@ -347,9 +384,10 @@ enum NetworkRoute {
 
     static func apply() {
         guard #available(macOS 14, *) else { return }
-        // Secure DNS on: the DNS proxy looks names up (blocked ones fail at once); with the VPN up it hands each
-        // connection to the tunnel by name instead, and the tunnel's own DNS (WARP: the chosen service; Tor: its exit) answers.
-        DNSProxy.shared.upstreamSOCKS = VPN.shared.running ? VPN.shared.socksPort : 0
+        // Secure DNS on: the DNS proxy looks names up (blocked ones fail at once); with the VPN up each connection goes
+        // through the tunnel: WARP asks the chosen service through it, Tor gets the name and its exit looks it up.
+        let up = VPN.shared.running
+        DNSProxy.shared.route(socks: up ? VPN.shared.socksPort : 0, lookUp: up && VPN.shared.mode == .warp)
         WKWebsiteDataStore.default().proxyConfigurations = proxy().map { [$0] } ?? []
         NotificationCenter.default.post(name: .sfwbRoute, object: nil)
     }
@@ -369,11 +407,15 @@ enum NetworkRoute {
     @available(macOS 14, *)
     static func connect(_ port: UInt16) -> ProxyConfiguration { ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: port)!)) }
 
+    /// Whether a request to `url` must wait: the VPN is chosen but down, and it isn't for this Mac or the local network.
+    static func holds(_ url: URL) -> Bool {
+        held && (url.scheme == "http" || url.scheme == "https") && !local.contains { url.host == $0 || url.host?.hasSuffix("." + $0) == true }
+    }
+
     /// A session for the browser's own requests to `url` (filter lists, problem reports), on the pages' route: through the
     /// VPN when it's up, and nil while it's chosen but down, so the request is held rather than sent without it.
     static func session(for url: URL, _ c: URLSessionConfiguration = .ephemeral) -> URLSession? {
-        let isLocal = local.contains { url.host == $0 || url.host?.hasSuffix("." + $0) == true }
-        if held && !isLocal { return nil }
+        if holds(url) { return nil }
         if #available(macOS 14, *), let p = proxy() { c.proxyConfigurations = [p] }
         return URLSession(configuration: c)
     }

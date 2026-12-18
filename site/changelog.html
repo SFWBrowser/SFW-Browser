@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title data-tr="Sürüm notları · SafeForWork Browser">Changelog · SafeForWork Browser</title>
+<meta name="description" content="What changed in each SafeForWork Browser release, newest first." data-tr-content="SafeForWork Browser'ın her sürümünde neler değişti, en yenisi en üstte.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/changelog.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/changelog.html">
+<meta property="og:title" content="Changelog · SafeForWork Browser">
+<meta property="og:description" content="What changed in each release, newest first.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="./"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="how-it-hides.html" data-tr="Nasıl Çalışır">How it Works</a>
+    <a href="features.html" data-tr="Özellikler">Features</a>
+    <a href="privacy.html" data-tr="Gizlilik">Privacy</a>
+    <a href="download.html" data-tr="İndir">Download</a>
+    <a href="changelog.html" aria-current="page" data-tr="Sürüm notları">Changelog</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section id="changelog" class="band log">
+  <p class="eyebrow" data-tr="Sürüm notları">Changelog</p>
+  <h1 data-tr-html="Neler <span class=&quot;grad&quot;>değişti</span>">What <span class="grad">changed</span></h1>
+  <p class="sub" data-tr="Her sürümde gelenler, en yenisi en üstte. İndirmeler ve tüm dosyalar GitHub'daki sürüm sayfasında.">Everything each release brought, newest first. Downloads and all files are on the GitHub releases page.</p>
+  <article>
+    <p class="when"><time datetime="2026-12-18">2026-12-18</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.5.1">GitHub</a></p>
+    <h2><span class="ver">v0.5.1</span> <span data-tr="Daha hızlı, daha sağlam">Faster, steadier</span></h2>
+    <ul>
+      <li data-tr="VPN ne kadar oyalanırsa oyalansın pencere ve panik tuşu anında hazır. Sayfalar tüneli bekler, tünel gelince kendiliğinden açılır. (macOS)">The window and the panic key are ready at once, even when the VPN takes its time. Pages wait for the tunnel and load by themselves when it&#x27;s up. (macOS)</li>
+      <li data-tr="Güvenli DNS&#x27;i engelleyen ağlarda siteler artık tek tek 6 saniye beklemiyor. (macOS)">On networks that block secure DNS, sites no longer wait 6 seconds each. (macOS)</li>
+      <li data-tr="VPN açıkken engelli reklam sunucuları 20 saniye takılmak yerine anında düşüyor. (macOS)">With the VPN on, blocked ad servers fail at once instead of hanging for 20 seconds. (macOS)</li>
+      <li data-tr="Uykudan uyanınca VPN 30 saniye yerine yaklaşık 4 saniyede geri geliyor.">After sleep, the VPN is back in about 4 seconds instead of 30.</li>
+      <li data-tr="20 sekmeyle açılış 2,1 GB yerine yaklaşık 0,6 GB: sekme ancak siz açınca yükleniyor. (Windows, Linux)">20 restored tabs start with about 0.6 GB instead of 2.1 GB: a tab loads when you open it. (Windows, Linux)</li>
+      <li data-tr="Başlığı durmadan değişen bir sekme artık geçmişinizi doldurmuyor. (Windows, Linux)">A tab whose title keeps changing no longer floods your history. (Windows, Linux)</li>
+      <li data-tr="Arka planda daha az iş: altyazılar, reklam atlama ve sekme çubuğu işlemciyi neredeyse hiç yormuyor.">Less work in the background: subtitles, ad skipping and the tab strip barely touch the CPU now.</li>
+      <li data-tr="Bozulan bir yer imi ya da geçmiş dosyası üzerine yazılmıyor, kenara kaydediliyor.">A damaged bookmarks or history file is set aside instead of being overwritten.</li>
+      <li data-tr="Windows ve Linux indirmeleri küçüldü.">Smaller Windows and Linux downloads.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-18">2026-12-18</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.5.0">GitHub</a></p>
+    <h2><span class="ver">v0.5.0</span> <span data-tr="Eklentiler ve hızlı indirme">Plugins and fast downloads</span></h2>
+    <ul>
+      <li data-tr="Açma kapama düğmeleri ve ayarlarıyla Eklentiler sayfası; eklentiler kalkanın yanında bir ikon ve küçük bir panel alıyor.">A Plugins page with on/off switches and settings; plugins get an icon and a small panel next to the shield.</li>
+      <li data-tr="İlk resmi eklenti Fast Downloads: indirmeler parçalara bölünür, duraklatılıp sürdürülebilir (uygulamayı kapatsanız bile) ve VPN&#x27;den geçer. Torrent isteğe bağlı: açarsanız eşler gerçek adresinizi görür, Tor üzerinden hiç çalışmaz.">Fast Downloads, the first official plugin: downloads split into parts, pause and resume (even after quitting) and go through the VPN. Torrents are optional: turn them on and peers see your real address, and they never run over Tor.</li>
+      <li data-tr="Ekran paylaşımında ve kayıtlarda gizlenme. (macOS, Windows)">Hide from screen sharing and recordings. (macOS, Windows)</li>
+      <li data-tr="Geçmiş ve İndirilenler sayfaları yeni macOS sürümlerinde yeniden açılıyor.">History and Downloads open again on recent macOS versions.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.2">GitHub</a></p>
+    <h2><span class="ver">v0.4.2</span> <span data-tr="Sıkı güvenlik">Locked down</span></h2>
+    <ul>
+      <li data-tr="VPN artık açık kapı bırakmıyor: tünel düşerse sayfalar etrafından dolaşmak yerine bekliyor.">The VPN fails closed: when the tunnel drops, pages wait instead of going around it.</li>
+      <li data-tr="Site adları tünelin içinde çözülüyor, WebRTC adresinizi ele veremiyor, macOS 13&#x27;te VPN &quot;bağlandı&quot; numarası yapmak yerine macOS 14 gerektiğini söylüyor. (macOS)">Site names are looked up inside the tunnel, WebRTC can&#x27;t give away your address, and macOS 13 says the VPN needs macOS 14 instead of pretending. (macOS)</li>
+      <li data-tr="Siteler kameranızı, mikrofonunuzu, bildirimleri kullanamıyor, başka uygulama açamıyor. (Windows, Linux)">Sites can&#x27;t use your camera, microphone or notifications, or open other apps. (Windows, Linux)</li>
+      <li data-tr="Panik açılır panelleri, diyalogları ve diğer pencereleri de gizliyor; pencere başlığı sayfayı hiç göstermiyor. Geri dönünce her şey bıraktığınız gibi.">Panic also hides popovers, dialogs and the other windows, and the window title never shows the page. Restore brings back exactly what was there.</li>
+      <li data-tr="https sitesi için kaydedilen şifreler http sayfalarında önerilmiyor; şifreleri dışa aktarmak Mac şifrenizi ya da Touch ID&#x27;yi istiyor.">Logins saved for https sites aren&#x27;t offered on http pages; exporting passwords asks for your Mac password or Touch ID.</li>
+      <li data-tr="⌘H uygulamayı gizliyor, Geçmiş ⌘Y&#x27;ye taşındı. (macOS)">⌘H hides the app and History moved to ⌘Y. (macOS)</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.1">GitHub</a></p>
+    <h2><span class="ver">v0.4.1</span> <span data-tr="Sorun bildir">Report a problem</span></h2>
+    <ul>
+      <li data-tr="Uygulamalarda ve bu sitede Sorun bildir. Doğrudan bize mail olarak gelir, isterseniz GitHub&#x27;a da bildirebilirsiniz.">Report a Problem in both apps and on this site. It comes straight to our inbox, with a button to report it on GitHub too.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.0">GitHub</a></p>
+    <h2><span class="ver">v0.4.0</span> <span data-tr="Yeni görünüm">New look</span></h2>
+    <ul>
+      <li data-tr="Klasörlü yer imleri çubuğu ve “Bookmark Manager”.">A bookmarks bar with folders and a Bookmark Manager.</li>
+      <li data-tr="Kalkan paneli: reklam engelleyici, VPN ve güvenli DNS tek yerde.">The shield panel: ad blocker, VPN and secure DNS in one place.</li>
+      <li data-tr="Pencere solarken altyazılar opak kalıyor.">Keep subtitles opaque while the window fades.</li>
+      <li data-tr="Dock&#x27;a gizlenirken pencere önce tek bir noktaya küçülüyor, Dock animasyonu hiçbir şey göstermiyor. (macOS)">Hiding to the Dock shrinks the window to a single point first, so the Dock&#x27;s animation shows nothing. (macOS)</li>
+      <li data-tr="Yeni uygulama ikonu ve bukalemunlu logo.">A new app icon and the chameleon logo.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-16">2026-12-16</time></p>
+    <h2><span class="ver">v0.3</span> <span data-tr="Herkese VPN">VPN for everyone</span></h2>
+    <ul>
+      <li data-tr="Dahili VPN Windows ve Linux&#x27;a geldi: varsayılan Cloudflare WARP, isterseniz Tor.">The built-in VPN comes to Windows and Linux: Cloudflare WARP by default, or Tor.</li>
+      <li data-tr="WARP tünelin gerçekten trafik taşıdığını kontrol ediyor, bir port engelliyse başkasını deniyor, düşerse yeniden bağlanıyor.">WARP checks that the tunnel really carries traffic, tries other ports when one is blocked, and reconnects when it drops.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-16">2026-12-16</time></p>
+    <h2><span data-tr="Her şey böyle başladı">Where it started</span></h2>
+    <ul>
+      <li data-tr="Saydamlık kaydırıcısıyla her şeyin üstünde duran şeffaf bir tarayıcı.">A see-through browser that stays on top, with a slider for its transparency.</li>
+      <li data-tr="Panik tuşu: küçült, pencereyi başka bir sayfayla ört ya da kapat.">The panic key: minimize, cover the window with another page, or quit.</li>
+      <li data-tr="Pencereyi dolduran video, Chrome kısayollu sekmeler ve diğer tarayıcılardan içe aktarma.">Fill-window video, tabs with Chrome&#x27;s shortcuts, and importing from other browsers.</li>
+      <li data-tr="Mac uygulamasının yanına Windows ve Linux uygulamaları.">Windows and Linux apps next to the Mac one.</li>
+    </ul>
+  </article>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report data-tr="Sorun bildir">Report a problem</a></p>
+  <p class="fine" data-tr="Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.">Cloudflare WARP, Tor, EasyList and AdGuard are projects of their owners and not affiliated with SafeForWork Browser.</p>
+  <p class="fine" data-tr-html="Başlık yazı tipi Bagel Fat One, <a href=&quot;fonts/bagel-fat-one-OFL.txt&quot;>SIL Open Font License 1.1</a>.">Headings set in Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

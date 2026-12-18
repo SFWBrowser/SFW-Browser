@@ -9,6 +9,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { execFileSync } = require('node:child_process');
 const { _electron } = require(process.env.PLAYWRIGHT || 'playwright');
+const localEnv = require('./env');
 
 const DIR = path.join(__dirname, '..');
 const TESTS = path.join(DIR, '..', 'tests');   // subtitles.html and subtitles-inner.html
@@ -47,9 +48,9 @@ const texts = () => M('return subs.webContents.executeJavaScript(`[...document.q
   app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')),
     args: ['--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1', `--log-net-log=${netlog}`,
       '--disable-backgrounding-occluded-windows', DIR, page],
-    env: { ...process.env, SFWB_USER_DATA: userData, SFWB_LISTS: `http://127.0.0.1:${server.address().port}/none.txt` } });
+    env: localEnv(userData, { SFWB_LISTS: `http://127.0.0.1:${server.address().port}/none.txt` }) });
   await until(() => M('return tab.getURL() === ' + JSON.stringify(page) + ' && !tab.isLoading();'), 10000);
-  await M('win.setBounds({ x: 80, y: 80, width: 1060, height: 640 }); win.setOpacity(0.4);');
+  await M('win.setBounds({ x: -10000, y: -10000, width: 1060, height: 640 }); win.setOpacity(0.4);');
   await sleep(1000);
   ok(!(await shown()), 'no copy while the setting is off');
   ok(await M('return tab.executeJavaScript("typeof window.webkit + typeof window.__sfwbSubs");') === 'undefinedundefined',

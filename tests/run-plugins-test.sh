@@ -16,6 +16,6 @@ done
 python3 range-server.py "$T" "$T/port" & SERVER=$!
 cp plugins-test.swift "$T/main.swift"
 swiftc ../plugins.swift ../fastdownloads.swift ../downloads.swift ../screenshare.swift ../shield.swift ../adblock.swift ../filters.swift \
-  ../vpn.swift ../dns.swift ../brand.swift "$T/main.swift" -o "$T/plugins-test"
+  ../vpn.swift ../dns.swift ../brand.swift ../files.swift "$T/main.swift" -o "$T/plugins-test"
 while [ ! -s "$T/port" ]; do sleep 0.1; done
 SFWB_ARIA2="$ARIA2" SFWB_PLUGINS="$PWD/../plugins" "$T/plugins-test" "$T" "$(cat "$T/port")"

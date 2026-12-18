@@ -25,6 +25,6 @@ s.serve_forever()
 PY
 python3 "$T/stub.py" "$T/port" & STUB=$!
 cp report-test.swift "$T/main.swift"
-swiftc ../brand.swift ../report.swift ../vpn.swift ../dns.swift "$T/main.swift" -o "$T/report-test"
+swiftc ../brand.swift ../report.swift ../vpn.swift ../dns.swift ../files.swift "$T/main.swift" -o "$T/report-test"
 while [ ! -s "$T/port" ]; do sleep 0.1; done
 "$T/report-test" "http://127.0.0.1:$(cat "$T/port")"

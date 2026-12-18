@@ -20,8 +20,8 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.5.0.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.5.0.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.5.1.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.5.1.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace

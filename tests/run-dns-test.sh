@@ -5,5 +5,5 @@ cd "$(dirname "$0")"
 T=$(mktemp -d)
 trap 'rm -rf "$T"' EXIT
 cp dns-test.swift "$T/main.swift"
-swiftc ../dns.swift ../vpn.swift "$T/main.swift" -o "$T/dns-test"
+swiftc ../dns.swift ../vpn.swift ../files.swift "$T/main.swift" -o "$T/dns-test"
 "$T/dns-test"

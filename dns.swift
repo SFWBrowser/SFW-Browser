@@ -29,11 +29,22 @@ final class DNSProxy {
     static let shared = DNSProxy()
     private var listener: NWListener?
     private var resolver: DoH?
+    /// WARP: the same DNS service, asked through the tunnel, so blocked names fail at once without a lookup beside it.
+    private var tunnelResolver: DoH?
     private let queue = DispatchQueue(label: "sfwb.dns")
     private(set) var port: UInt16 = 0
-    /// When the VPN is up, connections leave through its SOCKS5 proxy by name: the tunnel looks names up inside it (WARP
-    /// asks the chosen DNS service, Tor its exit), so no lookup goes out beside the tunnel.
-    var upstreamSOCKS: UInt16 = 0
+    /// When the VPN is up, connections leave through its SOCKS5 proxy, so no lookup goes out beside the tunnel. WARP: names
+    /// are looked up over secure DNS through the tunnel itself; Tor: they go to Tor by name and its exit looks them up.
+    private(set) var upstreamSOCKS: UInt16 = 0
+
+    /// Points connections at the tunnel's SOCKS port (0: straight out); `lookUp`: ask the DNS service through it first.
+    func route(socks: UInt16, lookUp: Bool) {
+        upstreamSOCKS = socks
+        tunnelResolver = socks != 0 && lookUp ? resolver.map { DoH($0.url, socks: socks) } : nil
+    }
+
+    /// After a wake: the DNS service is tried again at once, not only after the minute it was given up for.
+    func recheck() { queue.async { self.resolver?.recheck(); self.tunnelResolver?.recheck() } }
 
     /// Starts or stops the proxy for the chosen DNS, and points WebKit at it.
     func apply() {
@@ -90,11 +101,11 @@ final class DNSProxy {
                                     completion: .contentProcessed { _ in client.cancel() }) }
             guard let resolver = self.resolver else { return bad() }
             let via = self.upstreamSOCKS
-            let lookup: (String, @escaping (String?) -> Void) -> Void = via != 0 ? { h, d in d(h) } : resolver.resolve
+            let lookup: (String, @escaping (String?) -> Void) -> Void = via == 0 ? resolver.resolve : self.tunnelResolver?.resolve ?? { h, d in d(h) }
             lookup(host) { ip in
               self.queue.async {
                 // No address, or the resolver's "blocked" answer.
-                guard let ip, ip != "0.0.0.0", ip != "::" else { return bad() }
+                guard let ip, !["0.0.0.0", "::", "0:0:0:0:0:0:0:0"].contains(ip) else { return bad() }
                 let server = via == 0 ? NWConnection(host: NWEndpoint.Host(ip), port: port, using: .tcp)
                     : NWConnection(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: via)!, using: .tcp)
                 server.stateUpdateHandler = { s in
@@ -190,27 +201,46 @@ final class DNSProxy {
 final class DoH {
     let url: URL
     private var cache: [String: (ip: String?, until: Date)] = [:]
+    /// The DNS service didn't answer: until then, names go on at once instead of each waiting for it (straight out: to the
+    /// system's DNS; through the tunnel: to the tunnel by name).
+    private var unreachableUntil = Date.distantPast
     private let lock = NSLock()
-    private let session: URLSession = {
+    private let session: URLSession
+    /// `socks`: ask the service through this SOCKS5 proxy (the tunnel), which also looks up the service's own name.
+    init(_ url: URL, socks: UInt16 = 0) {
+        self.url = url
         let c = URLSessionConfiguration.ephemeral
-        c.timeoutIntervalForRequest = 6
-        return URLSession(configuration: c)
-    }()
-    init(_ url: URL) { self.url = url }
+        c.timeoutIntervalForRequest = 2
+        if socks != 0, #available(macOS 14, *) { c.proxyConfigurations = [NetworkRoute.socks(socks)] }
+        session = URLSession(configuration: c)
+    }
 
     func resolve(_ host: String, _ done: @escaping (String?) -> Void) {
         if IPv4Address(host) != nil || IPv6Address(host) != nil { return done(host) }
         let key = host.lowercased()
         lock.lock()
-        let hit = cache[key]
+        let hit = cache[key], unreachable = unreachableUntil > Date()
         lock.unlock()
         if let hit, hit.until > Date() { return done(hit.ip) }
+        if unreachable { return done(host) }
         query(key, type: 1) { a, ttl, reached in
-            // The DNS service can't be reached (some networks block it): use the system's DNS rather than fail every page.
-            guard reached else { return done(host) }
+            // The DNS service can't be reached (some networks block it): use the system's DNS rather than fail every page,
+            // and for the next minute don't wait for it again.
+            guard reached else { self.markUnreachable(); return done(host) }
             if let a { self.store(key, a, ttl); return done(a) }
             self.query(key, type: 28) { aaaa, ttl6, _ in self.store(key, aaaa, aaaa == nil ? 30 : ttl6); done(aaaa) }
         }
+    }
+    private func markUnreachable() {
+        lock.lock()
+        unreachableUntil = Date().addingTimeInterval(60)
+        lock.unlock()
+    }
+    /// After the Mac wakes, often on another network: the next lookup asks the service again rather than skip it.
+    func recheck() {
+        lock.lock()
+        unreachableUntil = .distantPast
+        lock.unlock()
     }
     private func store(_ k: String, _ ip: String?, _ ttl: Int) {
         lock.lock()

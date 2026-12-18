@@ -10,7 +10,7 @@ trap 'rm -rf "$T"' EXIT
 for t in vpn tor webrtc; do
   mkdir -p "$T/$t/support"
   cp "$t-test.swift" "$T/$t/main.swift"
-  swiftc ../vpn.swift ../dns.swift "$T/$t/main.swift" -o "$T/$t/test"
+  swiftc ../vpn.swift ../dns.swift ../files.swift "$T/$t/main.swift" -o "$T/$t/test"
   echo "== $t"
   "$T/$t/test" "$T/$t/support"
 done
