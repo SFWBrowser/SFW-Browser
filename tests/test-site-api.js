@@ -125,7 +125,7 @@ if (require.main === module) (async () => {
   assert.equal(state.githubCalls, 1, 'GitHub asked once, then cached');
   n = state.commands;
   r = await call(stats, { method: 'GET' });
-  assert.equal(r.headers['cache-control'], 'public, s-maxage=300');
+  assert.deepEqual([r.headers['cache-control'], r.headers['vercel-cdn-cache-control']], ['no-store', 'max-age=300']);
   assert.deepEqual([r.body.visitors, r.body.visits, r.body.downloads, r.body.release.version], [3, 5, 5160, 'v0.4.0']);
   assert.equal(state.commands - n, 2, 'stats on a warm instance: the two counters only');
   const now = Date.now;
