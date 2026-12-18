@@ -254,9 +254,12 @@ enum Importer {
             let data = source.read(kinds) { t, f in update(t, f * 0.5) }
             var saved = 0
             if kinds.contains(.passwords) {
+                let total: Int = data.logins.count
                 for (i, l) in data.logins.enumerated() {
                     if Passwords.save(l) { saved += 1 }
-                    update("Saving passwords to the Keychain… \(i + 1) of \(data.logins.count)", 0.5 + 0.2 * Double(i + 1) / Double(data.logins.count))
+                    let done: Int = i + 1
+                    let fraction: Double = 0.5 + 0.2 * Double(done) / Double(total)
+                    update("Saving passwords to the Keychain… \(done) of \(total)", fraction)
                 }
             }
             DispatchQueue.main.async {

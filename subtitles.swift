@@ -183,7 +183,11 @@ final class SubtitleOverlay: NSObject, WKScriptMessageHandlerWithReply {
             if let b = l.bgRect, l.bg != nil { r = r.union(b) }
             u = u.union(l.clip.map { r.intersection($0) } ?? r)
         }
-        let room = (lines.flatMap { $0.shadows.map { abs($0[0]) + abs($0[1]) + $0[2] * 2 } }.max() ?? 0) + 4
+        var spread: CGFloat = 0
+        for l in lines {
+            for s in l.shadows { spread = max(spread, abs(s[0]) + abs(s[1]) + s[2] * 2) }
+        }
+        let room = spread + 4
         u = u.insetBy(dx: -room, dy: -room).intersection(CGRect(x: 0, y: 0, width: web.bounds.width / k, height: web.bounds.height / k))
         guard !u.isEmpty else { hide(); return }
         view.lines = lines
