@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-tr="Nasıl saklanır · SafeForWork Browser">How it hides · SafeForWork Browser</title>
-<meta name="description" content="Fade the window over your work, hide it with one panic key, keep subtitles opaque, and let video fill the window instead of the screen." data-tr-content="Pencereyi işinizin üstünde saydamlaştırın, tek bir panik tuşuyla gizleyin, altyazıları opak tutun ve videonun ekranı değil pencereyi doldurmasını sağlayın.">
+<title data-tr="Nasıl Çalışır · SafeForWork Browser">How it Works · SafeForWork Browser</title>
+<meta name="description" content="Fade it over your spreadsheet, hide it with one panic key, keep the subtitles readable, and let the video fill the window instead of the screen." data-tr-content="Pencereyi tablonuzun üstünde eritin, tek bir panik tuşuyla yok edin, altyazıları okunur tutun, videoyu ekranı değil pencereyi dolduracak şekilde izleyin.">
 <link rel="canonical" href="https://sfwbrowser.vercel.app/how-it-hides.html">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://sfwbrowser.vercel.app/how-it-hides.html">
@@ -18,14 +18,14 @@
 <meta name="theme-color" content="#08100e">
 <link rel="icon" href="media/icon-64.png" type="image/png">
 <link rel="apple-touch-icon" href="media/icon-180.png">
-<link rel="preload" href="fonts/bagel-fat-one.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
 </head>
 <body>
 <header class="nav">
   <a class="brand" href="./"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
   <nav aria-label="Site">
-    <a href="how-it-hides.html" aria-current="page" data-tr="Nasıl saklanır">How it hides</a>
+    <a href="how-it-hides.html" aria-current="page" data-tr="Nasıl Çalışır">How it Works</a>
     <a href="features.html" data-tr="Özellikler">Features</a>
     <a href="privacy.html" data-tr="Gizlilik">Privacy</a>
     <a href="download.html" data-tr="İndir">Download</a>
@@ -36,16 +36,16 @@
 
 <main>
 <section id="hides" class="band">
-  <p class="eyebrow" data-tr="Nasıl saklanır">How it hides</p>
-  <h1 data-tr-html="Soldurun, saklayın, <span class=&quot;grad&quot;>okumaya devam edin</span>">Fade it, hide it, <span class="grad">keep reading</span></h1>
-  <p class="sub" data-tr="Saydamlık ve panik tuşu işin özü: biri pencereyi işinizin içinde eritir, öbürü tek tuşla ortadan kaldırır.">Fading and the panic key are the heart of it: one melts the window into your work, the other makes it disappear with one key.</p>
+  <p class="eyebrow" data-tr="Nasıl Çalışır">How it Works</p>
+  <h1 data-tr-html="Soldurun, saklayın, <span class=&quot;grad&quot;>izlemeye devam edin</span>">Fade it, hide it, <span class="grad">keep watching</span></h1>
+  <p class="sub" data-tr="İşin sırrı iki numarada: saydamlık pencereyi tablonuzun içinde eritir, panik tuşu da biri masanıza varmadan onu ortadan kaldırır.">Two tricks do the heavy lifting: transparency melts the window into your spreadsheet, and the panic key makes it vanish before anyone reaches your desk.</p>
 
   <article class="feat">
     <figure class="feat-media"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/transparency-still.png"><source srcset="media/transparency.webp" type="image/webp"><img src="media/transparency.gif" alt="The opacity slider fading the window until the work behind it shows through" width="960" height="600" loading="lazy"></picture></figure>
     <div>
       <span class="tag">01</span>
-      <h2 data-tr="İşinizin üstünde saydamlaştırın">Fade it over your work</h2>
-      <p data-tr="Kaydırıcıyı çekin, pencerenin tamamı arkadaki tablo görünene kadar saydamlaşır ve öteki pencerelerin üstünde kalır. Ayarlarda belirlediğiniz alt sınırın (varsayılan %50, en düşük %10) altına inmez; pencere kazara kaybolmaz.">Drag the slider and the whole window fades until the spreadsheet behind it shows through, while it stays on top of your other windows. It stops at the floor you set in Settings (50% by default, as low as 10%), so it can't be lost by accident.</p>
+      <h2 data-tr="Göz önünde saklanın">Hide in plain sight</h2>
+      <p data-tr="Kaydırıcıyı çekin, pencerenin tamamı arkadaki tablo görünene kadar saydamlaşır ama yine de öteki pencerelerin üstünde kalır. Ayarlarda belirlediğiniz alt sınırın (varsayılan %50, en düşük %10) altına inmez; yani pencereyi yanlışlıkla kaybetmezsiniz.">Drag the slider and the whole window fades until the spreadsheet behind it shows through, while it still stays on top of your other windows. It never goes below the floor you set in Settings (50% by default, as low as 10%), so you can't lose it by accident.</p>
     </div>
   </article>
 
@@ -53,8 +53,8 @@
     <figure class="feat-media"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/panic-still.png"><source srcset="media/panic.webp" type="image/webp"><img src="media/panic.gif" alt="The panic key covering a playing video, then bringing it back" width="960" height="600" loading="lazy"></picture></figure>
     <div>
       <span class="tag">02</span>
-      <h2 data-tr="Tek tuş, gitti">One key, and it's gone</h2>
-      <p data-tr="Panik tuşu (varsayılan ⌥⇧Z / Alt+Shift+Z) başka bir uygulama öndeyken de çalışır: videoyu durdurup sesi kapatır, sonra küçültür, pencereyi başka bir sayfayla örter ya da uygulamayı kapatır. Tekrar bastığınızda geri gelir. macOS'ta Dock'a gizlerken pencere önce tek bir noktaya küçülür; Dock animasyonunda sayfa görünmez.">The panic key (⌥⇧Z / Alt+Shift+Z by default) works while another app is in front: it pauses and mutes, then minimizes, covers the window with another page, or quits. Press it again to come back. On macOS, hiding to the Dock first shrinks the window to a single point, so the Dock's animation shows nothing.</p>
+      <h2 data-tr="Biri mi geliyor? Tek tuş, gitti.">Someone's coming? One key, gone.</h2>
+      <p data-tr="Panik tuşu (varsayılan ⌥⇧Z / Alt+Shift+Z) başka bir uygulama öndeyken bile çalışır: videoyu durdurur, sesi kapatır, sonra pencereyi küçültür, masum bir sayfayla örter ya da uygulamayı kapatır. Tekrar basın, kaldığınız yerden devam. macOS'ta pencere Dock'a gitmeden önce tek bir noktaya küçülür; Dock animasyonu bile sizi ele vermez.">The panic key (⌥⇧Z / Alt+Shift+Z by default) works even while another app is in front: it pauses the video and mutes it, then minimizes the window, covers it with a harmless page, or quits. Press it again and you're back where you left off. On macOS the window shrinks to a single point before it goes to the Dock, so not even the Dock's animation gives you away.</p>
     </div>
   </article>
 
@@ -66,21 +66,21 @@
     </figure>
     <div>
       <span class="tag">03</span>
-      <h2 data-tr="Altyazılar opak kalsın">Keep subtitles opaque</h2>
-      <p data-tr="Pencere solarken altyazılar okunur kalır. Sitenin videonun üstüne yazı olarak çizdiği altyazılar (YouTube, Video.js, JW Player, Plyr ve WebVTT) tam opak kalır, geri kalan her şey solar. Ayarlardaki “Keep subtitles opaque” seçeneğiyle açılır. Görüntüye gömülü altyazılar videonun piksellerinin parçasıdır; onlar videoyla birlikte solar.">The window fades, the subtitles stay readable. Subtitles a site draws as text over its video (YouTube, Video.js, JW Player, Plyr and WebVTT) keep full opacity while everything else fades. Turn on “Keep subtitles opaque” in Settings. Subtitles burned into the picture are pixels of the video, so they fade with it.</p>
+      <h2 data-tr="Pencere solar, altyazı solmaz">The window fades, the subtitles don't</h2>
+      <p data-tr="Yabancı dilde mi izliyorsunuz? Sitenin videonun üstüne yazı olarak çizdiği altyazılar (YouTube, Video.js, JW Player, Plyr ve WebVTT) her şey solarken tam opak kalır. Ayarlardan “Keep subtitles opaque” seçeneğini açmanız yeterli. Görüntüye gömülü altyazılar videonun piksellerinin parçası olduğu için onlar videoyla birlikte solar.">Watching something in another language? Subtitles a site draws as text over its video (YouTube, Video.js, JW Player, Plyr and WebVTT) stay fully opaque while everything else fades. Turn on “Keep subtitles opaque” in Settings. Subtitles burned into the picture are part of the video's pixels, so those fade along with it.</p>
     </div>
   </article>
 
   <div class="duo">
     <article class="panel">
       <picture><source media="(prefers-reduced-motion: reduce)" srcset="media/fill-still.png"><source srcset="media/fill.webp" type="image/webp"><img src="media/fill.gif" alt="Fill window: the player grows to fill the whole window" loading="lazy"></picture>
-      <div><span class="tag">04</span><h3 data-tr="Video pencereyi doldursun">Let the video fill the window</h3>
-      <p data-tr="Sitenin tam ekran düğmesi ekranı değil pencereyi doldurur. Sitenin kendi kontrolleri ve altyazıları da gelir; sayfanın geri kalanı gizlenir.">A site's fullscreen button fills the window, not the screen. The site's own controls and subtitles come along; the rest of the page is hidden.</p></div>
+      <div><span class="tag">04</span><h3 data-tr="Tam ekran ama pencere kadar">Fullscreen, but only the window</h3>
+      <p data-tr="Sitenin tam ekran düğmesi ekranınızı değil pencereyi doldurur. Sitenin kendi kontrolleri ve altyazıları da gelir, sayfanın geri kalanı kaybolur.">A site's fullscreen button fills the window, not your whole screen. The site's own controls and subtitles come along, and the rest of the page disappears.</p></div>
     </article>
     <article class="panel">
       <picture><source media="(prefers-reduced-motion: reduce)" srcset="media/tour-still.png"><source srcset="media/tour.webp" type="image/webp"><img src="media/tour.gif" alt="SafeForWork Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switch, then it hides" loading="lazy"></picture>
       <div><span class="tag">05</span><h3 data-tr="Yalnızca sayfa">Only the page</h3>
-      <p data-tr="Araç çubuğu üst kenarda bekler ve imleç oraya gelince kayarak iner; geri kalan zamanda yalnızca sayfa görünür.">The toolbar waits at the top edge and slides in when the pointer gets there; the rest of the time only the page shows.</p></div>
+      <p data-tr="Araç çubuğu üst kenarda bekler, imleç oraya gelince kayarak iner. Geri kalan zamanda görünen tek şey sayfadır.">The toolbar waits at the top edge and slides in only when your pointer gets there. The rest of the time, all anyone sees is the page.</p></div>
     </article>
   </div>
 </section>

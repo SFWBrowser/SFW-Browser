@@ -1,4 +1,4 @@
-@font-face { font-family: "Bagel Fat One"; src: url(fonts/bagel-fat-one.woff2) format("woff2"); font-display: swap; }
+@font-face { font-family: "Bagel Fat One"; src: url(fonts/bagel-fat-one-tr.woff2) format("woff2"); font-display: swap; }
 :root {
   /* brand colours from the chameleon: its teal skin, orange bands and yellow belly, on the app icon's green-black */
   --bg: #08100e; --panel: #0f1a17; --line: #1e2d29; --text: #eef5f2; --soft: #c6d4cf; --dim: #9db1ab;
