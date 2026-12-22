@@ -39,6 +39,8 @@ if [ ! -x build/wireproxy ]; then
     done
     lipo -create build/wireproxy-arm64 build/wireproxy-amd64 -output build/wireproxy
     cp "$SRC/LICENSE" build/wireproxy-LICENSE.txt && chmod 644 build/wireproxy-LICENSE.txt
+  elif [ -n "${UNIVERSAL:-}" ]; then
+    echo "Go not found: a release build must have the VPN"; exit 1
   else
     echo "Go not found: building without the VPN (install Go to include it)"
   fi
