@@ -6,9 +6,17 @@ import WebKit
 extension Notification.Name { static let sfwbPlugins = Notification.Name("sfwbPlugins") }
 let pluginsURL = URL(string: "sfwb://plugins")!
 
-/// What an official plugin's native part does: answers sfwb.call from its popup.
+/// What an official plugin's native part does: answers sfwb.call from its popup; with a download of its own before it can
+/// run (Video Downloader's helpers), tells the Plugins page how that goes and takes its Cancel and Try Again.
 protocol PluginModule: AnyObject {
     func call(_ name: String, _ args: [String: Any], reply: @escaping (Any?, String?) -> Void)
+    /// { state, text, done, total }; nil: no download of its own.
+    var setupState: [String: Any]? { get }
+    func setupAction(_ action: String)
+}
+extension PluginModule {
+    var setupState: [String: Any]? { nil }
+    func setupAction(_ action: String) {}
 }
 
 struct Plugin {
@@ -129,6 +137,8 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
 
     func html() -> String {
         let only = defaults.bool(forKey: "pluginsOnlyEnabled")
+        let states = Dictionary(uniqueKeysWithValues: all.filter { enabled($0.id) }.compactMap { p in modules[p.id]?.setupState.map { (p.id, $0) } })
+        let setups = (try? JSONSerialization.data(withJSONObject: states)).map { String(decoding: $0, as: UTF8.self) } ?? "{}"
         let cards = all.map { p -> String in
             let on = enabled(p.id), values = settings(p.id)
             let icon = (try? p.icon.map { try Data(contentsOf: $0).base64EncodedString() }) ?? nil
@@ -152,6 +162,7 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
                 <div class=title><h2>\(esc(p.name))</h2><span class=meta>\(esc(p.version))\(p.official ? " · Official" : "")\(p.author.isEmpty ? "" : " · " + esc(p.author))</span></div>
                 <input type=checkbox role=switch class=onoff aria-label="\(esc(p.name))" \(on ? "checked" : "")></header>
               <p class=desc>\(esc(p.summary))</p>
+              <div class=setup role=status hidden><p></p><button class=act></button><progress max=1></progress></div>
               <div class=settings>\(rows)</div>
             </section>
             """
@@ -171,6 +182,9 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
         .settings { display: grid; gap: 8px; } .card[data-on=false] .settings { opacity: .55; }
         .row { display: flex; align-items: center; gap: 8px; } .row input[type=number] { width: 64px; font: inherit; }
         .warn { margin: -4px 0 0 34px; font-size: 11px; opacity: .8; max-width: 560px; }
+        .setup { display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; margin: 0 0 8px; }
+        .setup p { margin: 0; } .setup.err p { color: #d24a3f; } .setup progress { width: 100%; accent-color: #0f7a63; }
+        [hidden] { display: none !important; }
         input[role=switch] { appearance: none; width: 30px; height: 18px; border-radius: 9px; background: #8886; position: relative;
           flex: none; margin: 0; cursor: default; transition: background .15s; }
         input[role=switch]::after { content: ""; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%;
@@ -185,9 +199,28 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
         <script>
         const post = m => webkit.messageHandlers.sfwbPlugins.postMessage(m);
         only.onchange = () => { document.body.classList.toggle('only', only.checked); post({ onlyEnabled: only.checked }); };
+        // A plugin's own download (Video Downloader's helpers): a line, a bar, Cancel or Try Again. The host calls this as it goes.
+        window.setupChanged = (id, s, on) => {
+          const card = document.querySelector(`.card[data-id="${id}"]`), row = card && card.querySelector('.setup');
+          if (!row) return;
+          card.dataset.on = on;
+          card.querySelector('.onoff').checked = on;
+          row.hidden = !s || !on || s.state === 'ready' || s.state === 'idle';
+          if (row.hidden) return;
+          row.classList.toggle('err', s.state === 'error');
+          row.querySelector('p').textContent = s.text;
+          const bar = row.querySelector('progress'), act = row.querySelector('.act');
+          bar.hidden = s.state !== 'downloading';
+          bar.value = s.total ? s.done / s.total : 0;
+          const a = { downloading: ['cancel', 'Cancel'], held: ['cancel', 'Cancel'], error: ['retry', 'Try Again'] }[s.state];
+          act.hidden = !a;
+          if (a) { act.dataset.action = a[0]; act.textContent = a[1]; }
+        };
+        for (const [id, s] of Object.entries(\(setups))) setupChanged(id, s, true);
         for (const card of document.querySelectorAll('.card')) {
           const id = card.dataset.id;
           card.querySelector('.onoff').onchange = e => { card.dataset.on = e.target.checked; post({ id, enabled: e.target.checked }); };
+          card.querySelector('.setup .act').onclick = e => post({ id, setup: e.target.dataset.action });
           for (const i of card.querySelectorAll('.settings input')) i.onchange = () => post({ id, key: i.dataset.key,
             value: i.type === 'checkbox' ? i.checked : i.type === 'number' ? Number(i.value) : i.value });
         }
@@ -203,6 +236,7 @@ final class Plugins: NSObject, WKScriptMessageHandler, WKScriptMessageHandlerWit
         if let only = body["onlyEnabled"] as? Bool { defaults.set(only, forKey: "pluginsOnlyEnabled"); return }
         guard let id = body["id"] as? String, let p = plugin(id) else { return }
         if let on = body["enabled"] as? Bool { setEnabled(id, on); return }
+        if let action = body["setup"] as? String { modules[id]?.setupAction(action); return }
         guard let key = body["key"] as? String, let value = body["value"] else { return }
         // A setting with a warning (torrents) is confirmed when it's turned on; Cancel leaves it off.
         if let s = p.settings.first(where: { $0["key"] as? String == key }), let warning = s["warning"] as? String,
@@ -426,9 +460,13 @@ final class PluginBar: NSStackView, NSPopoverDelegate {
 }
 
 /// The browser's own pages (sfwb://history, downloads, plugins) are loaded as HTML with an sfwb:// address; WebKit
-/// loads such a page only when something handles the scheme. Nothing is fetched from it.
+/// loads such a page only when something handles the scheme. Nothing is fetched from it, except Video Downloader's saved
+/// videos (sfwb://offline/<id>), read from the disk while that plugin is on.
 final class InternalPages: NSObject, WKURLSchemeHandler {
     static let shared = InternalPages()
-    func webView(_ w: WKWebView, start t: WKURLSchemeTask) { t.didFailWithError(URLError(.unsupportedURL)) }
-    func webView(_ w: WKWebView, stop t: WKURLSchemeTask) {}
+    func webView(_ w: WKWebView, start t: WKURLSchemeTask) {
+        if t.request.url?.host == "offline", VideoDownloader.shared.enabled { return VideoDownloader.shared.serve(t) }
+        t.didFailWithError(URLError(.unsupportedURL))
+    }
+    func webView(_ w: WKWebView, stop t: WKURLSchemeTask) { VideoDownloader.shared.stop(t) }
 }

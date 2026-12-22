@@ -358,10 +358,110 @@ function aria2Item(s) {
     error: state === 'error' ? s.errorMessage || `Error ${s.errorCode}` : '' };
 }
 
+// MARK: Video Downloader (../plugins/video-downloader)
+
+/** Its helpers, yt-dlp and ffmpeg: never bundled. Turned on, the plugin downloads them from the GitHub release that
+ *  ../scripts/video-helpers.sh makes, checks each archive against the size and SHA-256 here (never against anything
+ *  fetched) and unpacks them into userData/helpers/video/<version>/. videodownloader.swift has the same table for macOS
+ *  (test/plugins.test.js compares them). Platforms: mac (universal), win-x64, linux-x64 (see videoPlatform). */
+const VIDEO_HELPERS = {
+  version: '2026.12.12-9.1',
+  base: 'https://github.com/SFWBrowser/SFW-Browser/releases/download/helpers-video-1/',
+  platforms: {
+    mac: {
+      'yt-dlp': { file: 'yt-dlp-2026.12.12-mac.tar.gz', size: 54685436, sha256: 'cd7c4b2712051edd220fb3ee08f01c3dca0782f0830d5e725e458f28fc5c5ef1', exe: 'yt-dlp/yt-dlp_macos' },
+      ffmpeg: { file: 'ffmpeg-9.1-mac-universal.tar.gz', size: 21740854, sha256: 'dd957c665d9135f1062e2c9b94b7f982490ceb8ba6b44c758d365ecd6dba9c93', exe: 'ffmpeg' },
+    },
+    'win-x64': {
+      'yt-dlp': { file: 'yt-dlp-2026.12.12-win-x64.tar.gz', size: 23391885, sha256: 'b598562b8fb6ae4961d5a4e1b25879bb32aea26491f0414c24b61c5ede3a1c52', exe: 'yt-dlp/yt-dlp.exe' },
+      ffmpeg: { file: 'ffmpeg-9.1-win-x64.tar.gz', size: 58054626, sha256: '17d941f569689221e75a7544d38eaf1ecb9905398c818c170bb83c185ef77b85', exe: 'ffmpeg.exe' },
+    },
+    'linux-x64': {
+      'yt-dlp': { file: 'yt-dlp-2026.12.12-linux-x64.tar.gz', size: 41522343, sha256: 'f2f0efb29d5b6785cf81ed791f581b4ac76bdac2358f88ba1f223bf680e542da', exe: 'yt-dlp/yt-dlp_linux' },
+      ffmpeg: { file: 'ffmpeg-9.1-linux-x64.tar.gz', size: 61744838, sha256: 'd77d639acca961db4086395999ccbb600fe995dff7fd3ab102aaec4a3f1c417d', exe: 'ffmpeg' },
+    },
+  },
+};
+/** The key of VIDEO_HELPERS.platforms for a computer (process.platform, process.arch); macOS's builds are universal. */
+const videoPlatform = (platform, arch) => platform === 'darwin' ? 'mac' : `${platform === 'win32' ? 'win' : platform}-${arch}`;
+
+/** Sites whose videos are all protected (DRM): the button says so without asking yt-dlp. */
+const DRM_SITES = ['netflix.com', 'disneyplus.com', 'primevideo.com', 'hulu.com', 'max.com', 'hbomax.com', 'tv.apple.com', 'peacocktv.com',
+  'paramountplus.com', 'crunchyroll.com', 'blutv.com', 'exxen.com', 'gain.tv', 'tod.tv'];
+function drmSite(url) {
+  try { const h = new URL(url).hostname.toLowerCase(); return DRM_SITES.some(s => h === s || h.endsWith('.' + s)); } catch { return false; }
+}
+/** The menu for what yt-dlp -J found: the best, each height when there are several, audio only when offered apart.
+ *  Formats marked as protected don't count. null: nothing that can be saved. */
+function videoOptions(info) {
+  const formats = (Array.isArray(info?.formats) ? info.formats : info?.url ? [info] : []).filter(f => f && f.has_drm !== true && f.ext !== 'unknown_video'); // unknown_video: not media (often a refusal page)
+  const video = formats.filter(f => f.vcodec !== 'none');
+  const heights = [...new Set(video.map(f => f.height).filter(h => Number.isInteger(h) && h > 0))].sort((a, b) => b - a);
+  const out = video.length ? [{ key: 'best', label: heights.length ? `Best (${heights[0]}p)` : 'Best quality' }] : [];
+  if (heights.length > 1) out.push(...heights.map(h => ({ key: String(h), label: `${h}p` })));
+  if (formats.some(f => f.vcodec === 'none' && f.acodec && f.acodec !== 'none')) out.push({ key: 'audio', label: 'Audio only' });
+  return out.length ? out : null;
+}
+const isStream = info => !!info?.formats?.some(f => /^m3u8|dash/.test(f?.protocol || ''));
+/** A page's title as a file name for any system, without the extension; '' when nothing is left of it. */
+function videoFileName(title) {
+  let s = String(title || '').replace(/[/\\:*?"<>|\p{Cc}\s]+/gu, ' ').trim();
+  while (Buffer.byteLength(s) > 120) s = [...s].slice(0, -1).join('');
+  return s.replace(/^[. ]+|[. ]+$/g, '');
+}
+/** yt-dlp's format choice for a menu entry. */
+const videoFormat = key => key === 'audio' ? 'ba' : /^\d+$/.test(key) ? `bv*[height<=${key}]+ba/b[height<=${key}]` : 'bv*+ba/b';
+const YTDLP_PROGRESS = 'download:SFWB %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.total_bytes_estimate)s %(progress.speed)s';
+/** yt-dlp's command line: no config, plugins or playlists of the user's; always an explicit proxy (an empty one means
+ *  direct, so no proxy from the environment is used); HLS by yt-dlp itself, through that proxy. With `dir`, a download
+ *  into that folder (four parts of a stream at a time) with progress lines (ytdlpProgress), else -J (the video's details). */
+function ytdlpArgs({ url, ffmpeg, cache, proxy, cookies, userAgent, referer, key, dir }) {
+  const a = ['--ignore-config', '--no-plugin-dirs', '--no-playlist', '--color', 'never', '--ffmpeg-location', ffmpeg, '--cache-dir', cache,
+    '--downloader', 'm3u8:native', '--proxy', proxy || ''];
+  if (userAgent) a.push('--user-agent', userAgent);
+  // The video's own address: asked for as a player does. yt-dlp's default Accept is a page visit's (text/html), and some
+  // sites answer that with a short refusal instead of the video.
+  if (referer) a.push('--referer', referer, '--add-headers', 'Accept:*/*');
+  if (cookies) a.push('--cookies', cookies);
+  if (dir) a.push('-N', '4', '-f', videoFormat(key), '-S', 'res,ext:mp4:m4a', '--merge-output-format', 'mp4', '--write-thumbnail', '--newline', '--progress',
+    '--progress-template', YTDLP_PROGRESS, '-P', dir, '-o', '%(title).120B.%(ext)s');
+  else a.push('-J');
+  return [...a, '--', url];
+}
+/** A progress line of ytdlpArgs: bytes done, total (or yt-dlp's estimate; 0 while unknown), speed. */
+function ytdlpProgress(line) {
+  const m = /^SFWB (\S+) (\S+) (\S+) (\S+)/.exec(line);
+  if (!m) return null;
+  const n = s => Number.isFinite(Number(s)) ? Math.round(Number(s)) : 0;
+  return { done: n(m[1]), total: n(m[2]) || n(m[3]), speed: n(m[4]) };
+}
+/** Cookies in the Netscape format yt-dlp reads (--cookies). */
+const netscapeCookies = cookies => '# Netscape HTTP Cookie File\n' + cookies
+  .filter(c => ![c.domain, c.path, c.name, c.value].some(v => /[\t\r\n]/.test(String(v ?? ''))))
+  .map(c => [c.domain, String(c.domain).startsWith('.') ? 'TRUE' : 'FALSE', c.path || '/', c.secure ? 'TRUE' : 'FALSE',
+    Math.round(c.expirationDate || 0), c.name, c.value].join('\t') + '\n').join('');
+const htmlEscape = s => String(s).replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+/** sfwb://offline/<id>: a saved video, played from the disk with nothing else on the page. */
+const offlinePage = (title, id) => `<!doctype html><html><head><meta charset="utf-8"><title>${htmlEscape(title)}</title><style>
+html, body { margin: 0; height: 100%; background: #000; } video { display: block; width: 100%; height: 100%; }
+</style></head><body><video src="/${encodeURIComponent(id)}/video" controls autoplay></video></body></html>`;
+const OFFLINE_CSP = "default-src 'none'; media-src 'self'; style-src 'unsafe-inline'; frame-ancestors 'none'";
+const VIDEO_TYPES = { '.mp4': 'video/mp4', '.m4v': 'video/mp4', '.m4a': 'audio/mp4', '.webm': 'video/webm', '.mkv': 'video/x-matroska',
+  '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.opus': 'audio/ogg', '.mov': 'video/quicktime' };
+/** A Range header against a file of `size` bytes: [start, end] inclusive, or null for the whole file. */
+function byteRange(header, size) {
+  const m = /^bytes=(\d*)-(\d*)$/.exec(String(header || '').trim());
+  if (!m || (!m[1] && !m[2]) || !size) return null;
+  const start = m[1] ? Number(m[1]) : Math.max(0, size - Number(m[2]));
+  const end = m[1] && m[2] ? Math.min(Number(m[2]), size - 1) : size - 1;
+  return start <= end ? [start, end] : null;
+}
+
 module.exports = {
   bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
   csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, passwordScheme, passwordFor, permissionAllowed, DNS_CHOICES, PANIC_CANDIDATES,
   APP_SHORTCUTS, panicKeyOK, inputMatches,
   osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,
   PLUGIN_PERMISSIONS, pluginManifest, pluginSettingValue, pluginSettings, pluginEnabled, helperRoute, aria2Args, aria2Item, aria2Session,
+  VIDEO_HELPERS, videoPlatform, DRM_SITES, drmSite, videoOptions, isStream, videoFileName, videoFormat, ytdlpArgs, ytdlpProgress, netscapeCookies, offlinePage, OFFLINE_CSP, VIDEO_TYPES, byteRange,
 };

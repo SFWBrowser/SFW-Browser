@@ -45,13 +45,17 @@ plugins/<id>/
 - A boolean setting may carry `"warning"`: text shown with Turn On Anyway / Cancel when the user turns it on.
 - Optional `"popupSize": [width, height]`, default `[320, 380]`.
 - `helpers`: per platform, the name of the bundled binary in the app's helpers folder (built and checksum-pinned by
-  `build.sh` / `desktop/scripts/helpers.js`, like wireproxy and Tor). Helpers are never downloaded at runtime.
+  `build.sh` / `desktop/scripts/helpers.js`, like wireproxy and Tor). The one exception is Video Downloader, whose
+  helpers are too big to bundle: it downloads them when it's turned on, pinned by checksums compiled into the app
+  (see below); it has no `helpers` entry.
 
 ## Host behaviour (both apps)
 
 - **Plugins page** (`sfwb://plugins`, menu Settings > Plugins, also a link in Settings): one card per plugin with
   icon, name, version, description, an on/off switch, its settings (rendered from `settings`), and "Show only
-  enabled". Catalog search, install and remove come later; leave the layout room for them.
+  enabled". Catalog search, install and remove come later; leave the layout room for them. A plugin with a download
+  of its own (Video Downloader) shows it on its card while it's on and not ready: a line of text, a progress bar,
+  Cancel (turns the plugin back off) or, after an error, Try Again.
 - **State** in the app's data folder, `plugins.json`: `{ "<id>": { "enabled": bool, "settings": {...} } }`.
   Missing entries use `defaultEnabled` and each setting's `default`.
 - **Toolbar**: each enabled plugin with a popup gets its icon next to the shield. Clicking it opens the popup with
@@ -85,17 +89,43 @@ plugins/<id>/
 
 ## Video Downloader (id `video-downloader`, yt-dlp, ffmpeg)
 
+- **Off by default.** yt-dlp and ffmpeg aren't in the app. The first time it's turned on (and whenever they're
+  missing or the pinned version changed), the host downloads two archives for its platform from the GitHub release
+  `helpers-video-1` of SFWBrowser/SFW-Browser (made and uploaded by `scripts/video-helpers.sh`): macOS (universal),
+  Windows x64, Linux x64; other platforms show "Video Downloader isn't available for this computer yet." Each
+  archive is checked against a size and SHA-256 compiled into the app (`VIDEO_HELPERS` in `desktop/lib.js`, the
+  same table in `videodownloader.swift`; never a checksum fetched at runtime), then unpacked with the system's
+  `tar` into `<data>/helpers/video/<version>/` (macOS: Application Support/SFW Browser; desktop: userData), with
+  their licence and source files beside them (`yt-dlp-LICENSE.txt`, `ffmpeg-LICENSE.txt`, `ffmpeg-SOURCE.txt`). A
+  `.verified` file, written last, names the archives; other versions are deleted. Only then is the plugin active.
+- The download takes the pages' route, like the helpers' own transfers (below): through the VPN's local proxy when
+  it's on and up, held ("Waiting for the VPN to connect") while it's on but down, direct only when it's off; a route
+  change restarts it. It goes into a temporary `.download-<random>` folder that is deleted when it fails, is
+  cancelled or ends (and at the next start after a quit). An archive that doesn't match is deleted, with "The
+  download didn't match its checksum, so it was deleted. Try again later." On macOS the helpers run from the support
+  folder: they're signed ad hoc, URLSession sets no quarantine flag, and the host strips any anyway (Gatekeeper
+  stops quarantined programs that aren't notarized).
+- Turning it off keeps the downloaded helpers (turning it on again needs no download).
 - A small floating "Download video" button over a video that is playing (top-right corner of the video, appears
-  on hover, disappears in fill-window mode until hovered, hidden while panicked, honours Reduce Motion).
-- Click: quality menu (Best, 1080p, 720p, 480p, Audio only); yt-dlp fetches the page URL (with the page's cookies
-  for signed-in sites, via a temporary cookies file deleted afterwards) and ffmpeg merges. Plain `<video src>`
-  files that aren't blob: URLs may go to Fast Downloads directly when that plugin is on.
-- DRM-protected video (Encrypted Media Extensions in use) shows "This video is protected and can't be saved"
-  and never tries to bypass it.
+  on hover and fades after 1.5 s, works in full screen, honours Reduce Motion). Its script runs in an isolated world
+  (macOS `WKContentWorld` "sfwb-video", Electron world 1001) inside a closed shadow root; the page can't see or
+  call it. The host takes the frame's address from the frame itself, and refuses non-http(s) frames.
+- Click: quality menu from `yt-dlp -J` (Best, each height when there are several, Audio only when offered apart).
+  yt-dlp asks the page URL first, then the video's own `src` (a plain `<video src>` file is then saved as is),
+  with the page's user agent, referer and cookies (a 0600 Netscape cookies file in a private temp folder, deleted
+  after each run). ffmpeg merges into MP4. yt-dlp runs with `--ignore-config --no-plugin-dirs`, never
+  self-updates, and is updated with the app (a new pinned version).
+- Protected video is refused with "This video is protected and can't be saved." and never worked around: the page
+  used Encrypted Media Extensions (`encrypted` event, `mediaKeys`), the site is a known DRM site (Netflix,
+  Disney+, Prime Video and others: yt-dlp isn't even asked), yt-dlp reports DRM, or every format has `has_drm`.
 - **Offline library**: the plugin's popup lists saved videos (thumbnail, title, site, size), plays them in a tab
-  without network (`sfwb://offline/<id>`), shows the file in the folder, deletes. Files in Movies/SFW Browser (macOS)
-  or Videos/SFW Browser (Windows, Linux).
-- Network: same route as pages (yt-dlp `--proxy`). yt-dlp is updated with the app, never self-updates.
+  without network (`sfwb://offline/<id>`, Range requests served from the disk), shows the file in the folder,
+  deletes (second click confirms). Files in Movies/SFW Browser (macOS) or Videos/SFW Browser (Windows, Linux).
+- Network: the pages' route, as Fast Downloads: yt-dlp always gets an explicit `--proxy` (the secure-DNS proxy or
+  the VPN's HTTP proxy; `""` for direct, so no proxy comes from the environment), HLS through yt-dlp's own
+  downloader. With the VPN on but down, nothing starts ("Waiting for the VPN to connect") and running downloads
+  restart on the new route when it changes.
+- Disabled: no button in pages loaded after (open pages lose theirs), no yt-dlp runs, the library isn't served.
 
 ## Hide from screen sharing (built in, not a plugin)
 
@@ -113,3 +143,14 @@ menu item and a row in the shield panel.
 `openFolder` takes nothing. The `progress` event carries the same object as `list`. aria2 starts with
 `--pause=true` and uses the VPN's HTTP proxy with `--proxy-method=tunnel`; under Tor, magnets are ignored,
 .torrent files are only saved, and restored torrents stay paused.
+
+## Video Downloader popup contract
+
+`sfwb.call('list')` returns `{ setup, status, jobs: [{ id, title, site, quality, state, done, total, speed, error }],
+videos: [{ id, title, site, size, thumb, added }] }`, job state one of `active | waiting | paused | held | error`,
+`thumb` a data: URL or `""`, videos newest first. `setup` is the helpers' download, `{ state, text, done, total }`
+(bytes), state one of `held | downloading | installing | error | unsupported | ready`; until it's `ready` the popup
+shows `text`, a progress bar while downloading, Cancel (held or downloading) or Try Again (error), and says what is
+downloaded and under which licences. Calls `pause`, `resume`, `cancel` take a job's `{ id }`; `play`, `reveal`,
+`delete` a video's; `openFolder`, `retrySetup` and `cancelSetup` (the plugin turns off) take nothing. The `progress`
+event carries the same object as `list`.

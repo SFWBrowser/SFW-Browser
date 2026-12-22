@@ -1,6 +1,7 @@
 // Puts the helpers in helpers/<win|mac|linux>/: wireproxy (built from source with Go), Tor (the Tor Project's expert
 // bundle) and aria2c for Fast Downloads, all checked against pinned checksums, with their licences. They are fetched here,
-// at build time, never by the app. Usage: node scripts/helpers.js [win32|linux|darwin]
+// at build time, never by the app. (Video Downloader's yt-dlp and ffmpeg aren't bundled: the app downloads them when
+// that plugin is turned on; see ../../scripts/video-helpers.sh.) Usage: node scripts/helpers.js [win32|linux|darwin]
 const { execFileSync } = require('child_process');
 const crypto = require('crypto');
 const fs = require('fs');
@@ -92,8 +93,10 @@ if (!fs.existsSync(path.join(out, 'aria2c' + ext))) {
   ].join('\n'));
   fs.rmSync(src, { recursive: true, force: true });
 }
+// Video Downloader's helpers, left by older builds, don't ship.
+for (const f of ['yt-dlp', 'yt-dlp-LICENSE.txt', 'ffmpeg' + ext, 'ffmpeg-LICENSE.txt', 'ffmpeg-SOURCE.txt']) fs.rmSync(path.join(out, f), { recursive: true, force: true });
 // macOS kills unsigned or re-packed binaries: sign them ad hoc.
 if (platform === 'darwin' && process.platform === 'darwin') {
-  for (const f of fs.readdirSync(out)) if (!f.endsWith('.txt')) run('codesign', ['--force', '--sign', '-', path.join(out, f)]);
+  for (const f of fs.readdirSync(out)) if (!f.endsWith('.txt') && fs.statSync(path.join(out, f)).isFile()) run('codesign', ['--force', '--sign', '-', path.join(out, f)]);
 }
 console.log('helpers in', out, fs.readdirSync(out).join(', '));

@@ -1,6 +1,7 @@
 // Checks plugins and Fast Downloads offline, against tests/range-server.py: manifests, plugins.json, the Plugins page,
 // window.sfwb, aria2 (split, pause, resume, cancel, resume after a restart, cookies, holding for the VPN), falling back
 // to the built-in downloader, the toolbar popup, and hiding every kind of window from screen sharing.
+// Headless: the app may not become active, and its windows stay off screen, never ordered to the front.
 // See tests/run-plugins-test.sh. Arguments: temporary folder, server port.
 import Cocoa
 import WebKit
@@ -77,8 +78,17 @@ defaults.removePersistentDomain(forName: "sfwb-plugins-test")
 defaults.set("off", forKey: "vpn")
 defaults.set("system", forKey: "dns")
 _ = NSApplication.shared
-NSApp.setActivationPolicy(.accessory)
+NSApp.setActivationPolicy(.prohibited)
 ScreenShare.install
+// Headless: a window NSPopover puts on screen (it keeps them there) is fully transparent.
+extension NSWindow {
+    @objc func testOrder(_ place: NSWindow.OrderingMode, relativeTo other: Int) {
+        if place != .out { alphaValue = 0 }
+        testOrder(place, relativeTo: other)
+    }
+}
+method_exchangeImplementations(class_getInstanceMethod(NSWindow.self, #selector(NSWindow.order(_:relativeTo:)))!,
+                               class_getInstanceMethod(NSWindow.self, #selector(NSWindow.testOrder(_:relativeTo:)))!)
 var prepared = false
 Plugins.prepare { prepared = true }
 wait { prepared }
@@ -115,15 +125,14 @@ check((saved?[id]?["settings"] as? [String: Any])?["split"] as? Int == 8, "saved
 check(Plugins().setting(id, "split") as? Int == 8, "read back at the next launch")
 
 // MARK: the Plugins page
-let win = NSWindow(contentRect: NSRect(x: 80, y: 80, width: 820, height: 640), styleMask: [.titled, .closable], backing: .buffered, defer: false)
+let win = NSWindow(contentRect: NSRect(x: -10000, y: -10000, width: 820, height: 640), styleMask: [.titled, .closable], backing: .buffered, defer: false)
 win.isReleasedWhenClosed = false
 let cfg = WKWebViewConfiguration()
 cfg.userContentController.add(P, name: "sfwbPlugins")
 cfg.setURLSchemeHandler(InternalPages.shared, forURLScheme: "sfwb")
 let page = WKWebView(frame: win.contentView!.bounds, configuration: cfg)
 win.contentView = page
-win.makeKeyAndOrderFront(nil)
-NSApp.activate(ignoringOtherApps: true)
+win.orderBack(nil)
 load(page) { page.loadHTMLString(P.html(), baseURL: pluginsURL) }
 let card = "document.querySelector('.card[data-id=\"fast-downloads\"]')"
 check(js(page, "return \(card).querySelector('h2').textContent") as? String == "Fast Downloads", "the page shows a card per plugin")
@@ -272,14 +281,14 @@ P.setEnabled(id, true)
 check(wait { fd.running }, "on again")
 
 // MARK: toolbar popup
-let barWin = NSWindow(contentRect: NSRect(x: 120, y: 520, width: 420, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
+let barWin = NSWindow(contentRect: NSRect(x: -10000, y: -9000, width: 420, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
 barWin.isReleasedWhenClosed = false
 let bar = PluginBar()
 bar.translatesAutoresizingMaskIntoConstraints = false
 barWin.contentView!.addSubview(bar)
 NSLayoutConstraint.activate([bar.trailingAnchor.constraint(equalTo: barWin.contentView!.trailingAnchor, constant: -20),
                              bar.centerYAnchor.constraint(equalTo: barWin.contentView!.centerYAnchor), bar.heightAnchor.constraint(equalToConstant: 22)])
-barWin.makeKeyAndOrderFront(nil)
+barWin.orderBack(nil)
 check(bar.buttons.map { $0.identifier?.rawValue } == [id], "the toolbar shows the plugin's icon")
 fd.add(URL(string: base + "popup.bin?rate=100000")!)
 until("popup.bin") { $0.state == "active" }
@@ -287,6 +296,7 @@ bar.buttons[0].performClick(nil)
 let pop = { bar.popover(id) }
 check(wait { pop()?.isShown == true }, "clicking it opens the popup")
 let popup = pop()!.contentViewController as! PluginPopup
+check(popup.view.window?.alphaValue == 0, "(the popup can't be seen)")
 let keys = popup.web.layer?.animationKeys() ?? []
 check(pop()!.animates && keys.contains("fade") && keys.contains("drop"), "growing out of the icon, its content dropping in: \(keys)")
 check(js(popup.web, "return typeof webkit === 'undefined' || !webkit.messageHandlers || !webkit.messageHandlers.sfwbPlugin") as? Bool == true,
@@ -329,23 +339,23 @@ ScreenShare.hidden = true
 check(mine().allSatisfy { $0.sharingType == .none } && popup.view.window?.sharingType == NSWindow.SharingType.none, "on: every open window and popover, at once")
 let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
 win.addChildWindow(panel, ordered: .above)
-panel.orderFront(nil)
-let later = NSWindow(contentRect: NSRect(x: 300, y: 300, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
+panel.order(.above, relativeTo: win.windowNumber)
+let later = NSWindow(contentRect: NSRect(x: -10000, y: -9500, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
 later.isReleasedWhenClosed = false
-later.makeKeyAndOrderFront(nil)
+later.orderBack(nil)
 check(panel.sharingType == .none && later.sharingType == .none, "windows and panels opened later too")
 let alert = NSAlert()
 alert.messageText = "Sheet"
 alert.beginSheetModal(for: later) { _ in }
 check(wait { later.attachedSheet != nil } && later.attachedSheet?.sharingType == NSWindow.SharingType.none, "sheets")
 later.endSheet(later.attachedSheet!)
-var modal: NSWindow.SharingType?
-DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) {
-    modal = NSApp.modalWindow?.sharingType
-    NSApp.abortModal()
-}
-let m = NSAlert(); m.messageText = "Modal"; m.runModal()
-check(modal == NSWindow.SharingType.none, "modal alerts")
+// A modal alert would show (runModal always puts its window up): instead, runModal(for:) must be the app's own, which
+// hides the window before running the original.
+var where_ = Dl_info()
+let imp = method_getImplementation(class_getInstanceMethod(NSApplication.self, #selector(NSApplication.runModal(for:)))!)
+_ = dladdr(unsafeBitCast(imp, to: UnsafeRawPointer.self), &where_)
+check(where_.dli_fname.map { String(cString: $0) } == CommandLine.arguments[0] || where_.dli_fname.map { String(cString: $0).hasSuffix("/plugins-test") } == true,
+      "modal alerts go through the app's own runModal(for:)")
 let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
     .filter { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
 check(!info.isEmpty && info.allSatisfy { ($0[kCGWindowSharingState as String] as? Int) == 0 }, "the window server shares none of them (\(info.count) windows)")

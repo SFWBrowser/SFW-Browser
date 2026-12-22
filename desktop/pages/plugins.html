@@ -18,6 +18,11 @@
   .settings label { margin: 0; display: flex; align-items: center; gap: 8px; }
   .settings input[type=number] { width: 64px; font: inherit; padding: 3px 6px; border-radius: 7px; border: 1px solid var(--line); background: Field; color: FieldText; }
   .card.off .settings { opacity: .5; }
+  /* A plugin's own download (Video Downloader's helpers): a line, a bar, Cancel or Try Again. */
+  .setup { grid-column: 2 / -1; display: grid; grid-template-columns: 1fr auto; gap: 6px 10px; align-items: center; margin-top: 6px; }
+  .setup p { margin: 0; line-height: 1.4; }
+  .setup.err p { color: #d24a3f; }
+  .setup progress { grid-column: 1; width: 100%; height: 6px; accent-color: var(--accent); }
   .warn { border: 1px solid #c77d1a80; background: #c77d1a1a; border-radius: 10px; padding: 10px 12px; line-height: 1.4; }
   .warn p { margin: 0 0 8px; }
   .warn .btns { display: flex; gap: 8px; }
@@ -97,6 +102,7 @@ function render() {
     sw.checked = p.enabled;
     sw.setAttribute('aria-label', p.name);
     sw.onchange = async () => { await call('pluginEnable', p.id, sw.checked); await load(); c.isConnected || cards.querySelector(`[data-id="${p.id}"] .on`)?.focus(); };
+    if (p.setup && p.setup.state !== 'ready') c.append(setupRow(p));
     for (const d of p.settings) {
       const row = setting(p, d);
       row.querySelectorAll('input').forEach(i => { i.disabled = !p.enabled; });
@@ -106,7 +112,44 @@ function render() {
   }
   $('none').hidden = !only || list.some(p => p.enabled);
 }
+/** The plugin's own download: what's happening, the share done, and Cancel (turns it back off) or Try Again. */
+function setupRow(p) {
+  const s = p.setup, row = document.createElement('div');
+  row.className = 'setup' + (s.state === 'error' || s.state === 'unsupported' ? ' err' : '');
+  row.setAttribute('role', 'status');
+  row.innerHTML = '<p></p>';
+  row.querySelector('p').textContent = s.text;
+  const action = { downloading: ['cancel', 'Cancel'], held: ['cancel', 'Cancel'], error: ['retry', 'Try Again'] }[s.state];
+  if (action) {
+    const b = document.createElement('button');
+    b.className = action[0];
+    b.textContent = action[1];
+    b.onclick = async () => { await call('pluginSetup', p.id, action[0]); await load(); };
+    row.append(b);
+  }
+  if (s.state === 'downloading') {
+    const bar = document.createElement('progress');
+    bar.max = 1;
+    bar.value = s.total ? s.done / s.total : 0;
+    bar.setAttribute('aria-label', p.name + ' download');
+    row.append(bar);
+  }
+  return row;
+}
 async function load() { list = await call('plugins'); render(); }
+/** Progress of a plugin's download: only its line and bar change (the focus stays), unless its state did. */
+sfwb.on('plugins', fresh => {
+  const same = fresh.length === list.length && fresh.every((p, i) => p.id === list[i].id && p.enabled === list[i].enabled && p.setup?.state === list[i].setup?.state);
+  list = fresh;
+  if (!same) return render();
+  for (const p of list) {
+    const row = document.querySelector(`.card[data-id="${p.id}"] .setup`);
+    if (!row || !p.setup) continue;
+    row.querySelector('p').textContent = p.setup.text;
+    const bar = row.querySelector('progress');
+    if (bar) bar.value = p.setup.total ? p.setup.done / p.setup.total : 0;
+  }
+});
 $('onlyOn').onchange = render;
 load();
 </script>

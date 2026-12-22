@@ -326,17 +326,21 @@ final class FastDownloads: PluginModule {
         return "\(page.scheme!)://\(host)\(page.port.map { ":\($0)" } ?? "")/"
     }
 
-    /// The Cookie header WebKit would send to `u`: domain, path, Secure and expiry checked.
-    static func cookieHeader(_ cookies: [HTTPCookie], for u: URL) -> String? {
-        guard let host = u.host?.lowercased() else { return nil }
+    /// The cookies WebKit would send to `u`: domain, path, Secure and expiry checked; the most specific path first.
+    static func cookies(_ cookies: [HTTPCookie], for u: URL) -> [HTTPCookie] {
+        guard let host = u.host?.lowercased() else { return [] }
         let path = u.path.isEmpty ? "/" : u.path, now = Date()
-        let match = cookies.filter { c in
+        return cookies.filter { c in
             let d = c.domain.lowercased()
             let domainOK = d.hasPrefix(".") ? host == d.dropFirst() || host.hasSuffix(d) : host == d
             let p = c.path.isEmpty ? "/" : c.path
             let pathOK = path == p || path.hasPrefix(p.hasSuffix("/") ? p : p + "/")
             return domainOK && pathOK && (!c.isSecure || u.scheme == "https") && (c.expiresDate.map { $0 > now } ?? true)
         }.sorted { $0.path.count > $1.path.count }
+    }
+    /// The Cookie header WebKit would send to `u`.
+    static func cookieHeader(_ all: [HTTPCookie], for u: URL) -> String? {
+        let match = cookies(all, for: u)
         return match.isEmpty ? nil : match.map { "\($0.name)=\($0.value)" }.joined(separator: "; ")
     }
 

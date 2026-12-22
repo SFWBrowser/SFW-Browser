@@ -67,11 +67,11 @@ async function downloads() {
     const r = await fetch(RELEASES, { headers: { Accept: 'application/vnd.github+json', 'User-Agent': 'sfwbrowser-site',
       ...(process.env.GITHUB_TOKEN && { Authorization: `Bearer ${process.env.GITHUB_TOKEN}` }) } });
     if (!r.ok) throw new Error(`github-${r.status}`);
-    const releases = await r.json();
+    // Only the browser's own releases: helpers-video-1 and the like hold files the app fetches by itself.
+    const releases = (await r.json()).filter(rel => /^v\d/.test(rel.tag_name));
     const d = { total: 0, mac: 0, win: 0, linux: 0, release: latest(releases) };
     for (const rel of releases) for (const a of rel.assets || []) {
-      d.total += a.download_count;
-      for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) d[os] += a.download_count;
+      for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) { d[os] += a.download_count; d.total += a.download_count; }
     }
     mem = { t: Date.now(), d };
     await redis(['SET', 'downloads', JSON.stringify(mem)]).catch(() => {});

@@ -14,6 +14,7 @@ const plugins = require('./plugins');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
 if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
+if (process.env.SFWB_VIDEOS) app.setPath('videos', process.env.SFWB_VIDEOS);
 // SFWB_HEADLESS, for the tests: nothing shows or takes the focus. Windows open off screen and can't be focused, there's
 // no Dock icon and the app never becomes active; showing a window doesn't bring it forward, focusing one does nothing,
 // maximize and full screen do nothing, and minimize and restore only hide and show it (with their events). Chromium keeps
@@ -44,7 +45,8 @@ if (HEADLESS) {
 if (process.env.SFWB_LOCAL_ONLY && !app.commandLine.hasSwitch('host-resolver-rules')) {
   app.commandLine.appendSwitch('host-resolver-rules', 'MAP * ~NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost');
 }
-protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true } },
+// stream: saved videos (sfwb://offline/<id>) play and seek from the disk.
+protocol.registerSchemesAsPrivileged([{ scheme: 'sfwb', privileges: { standard: true, secure: true, stream: true } },
   { scheme: 'sfwb-plugin', privileges: { standard: true, secure: true } }]);   // plugin popups, one origin per plugin
 // Look like Chrome: some sites treat unknown browsers worse.
 app.userAgentFallback = app.userAgentFallback.replace(/ (Electron|SFWBrowser|sfw-browser)\/\S+/g, '');
@@ -1114,6 +1116,7 @@ const api = {
   plugins: () => plugins.list(),
   pluginEnable: (_, id, on) => plugins.setEnabled(String(id), !!on),
   pluginSet: (_, id, key, value) => plugins.set(String(id), String(key), value),
+  pluginSetup: (_, id, action) => plugins.setup(String(id), String(action)),
   openPlugins: ({ w }) => { w.showPage('plugins'); w.win.focus(); },
   openDownloads: () => shell.openPath(app.getPath('downloads')),
   // settings
@@ -1189,7 +1192,15 @@ ipcMain.on('sfwb:scripts', e => {
   const f = e.senderFrame, url = f?.url || '';
   const web = /^https?:/.test(f?.origin || '') && owner.has(e.sender);
   e.returnValue = { fill: SCRIPTS.fill, login: web ? SCRIPTS.login : null,
-    adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null, subs: web ? SCRIPTS.subs : null };
+    adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null, subs: web ? SCRIPTS.subs : null,
+    video: web ? plugins.official('video-downloader')?.script() ?? null : null };
+});
+
+// Video Downloader's button (plugins/video-downloader/page.js), in a tab's frame. The plugin answers for the frame's real
+// address; turned off, it tells the button to go.
+ipcMain.handle('sfwb:video', (e, msg) => {
+  if (!owner.has(e.sender)) throw new Error('refused');
+  return plugins.official('video-downloader')?.page(e.senderFrame, e.sender, msg) ?? { off: true };
 });
 
 // subs.js: the top frame of the current tab asks whether to look for subtitles, and reports what it finds.
@@ -1229,6 +1240,7 @@ function applyDNS() {
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
 function servePage(req) {
   const u = new URL(req.url);
+  if (u.host === 'offline') return plugins.official('video-downloader')?.serve(req) ?? new Response('Not found', { status: 404 });
   const name = u.pathname.length > 1 ? path.basename(u.pathname) : (u.host === 'history' ? 'list' : u.host) + '.html';
   const f = path.join(__dirname, 'pages', name);
   if (!fs.existsSync(f)) return new Response('Not found', { status: 404 });
@@ -1277,6 +1289,7 @@ else {
       route: () => lib.helperRoute(vpn.off(), vpn.httpPort(), S.vpn || 'warp'),
       isToolbar: wc => [...wins].some(w => w.bar.webContents === wc),
       closePopup: wc => wc.send('sfwb:closePlugin'),
+      openTab: url => { const w = lastWin || [...wins][0]; if (w) w.addTab(url, true, w.current + 1); },
       pluginsChanged: () => { for (const w of wins) w.pushState(); downloadsChanged(); },
     });
     const online = vpn.restart();

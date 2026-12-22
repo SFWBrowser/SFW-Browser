@@ -1,0 +1,45 @@
+/* Follows the host's appearance: the popup's background is the host's panel. */
+:root { color-scheme: light dark; }
+html, body { margin: 0; background: transparent; }
+body { font: 12px system-ui, -apple-system, "Segoe UI", sans-serif; color: CanvasText; padding: 12px 14px 10px; box-sizing: border-box;
+  height: 100vh; display: flex; flex-direction: column; gap: 6px; user-select: none; }
+header { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+h1 { font-size: 13px; font-weight: 600; margin: 0; }
+button { font: inherit; color: inherit; border: 0; background: none; padding: 2px 4px; border-radius: 5px; }
+button:hover { background: color-mix(in srgb, CanvasText 12%, transparent); }
+button:focus-visible { outline: 2px solid #6ae; outline-offset: -1px; }
+.link { color: #3a8ee6; }
+#status { margin: 0; font-size: 11px; color: #e8a33d; line-height: 1.35; }
+ul { list-style: none; margin: 0 -6px; padding: 0; overflow: auto; flex: 1; }
+li { padding: 6px; border-radius: 6px; display: grid; grid-template-columns: 1fr auto; gap: 3px 6px; align-items: center; }
+li:hover { background: color-mix(in srgb, CanvasText 6%, transparent); }
+.name { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.acts { display: flex; grid-row: span 2; }
+.acts button { width: 22px; height: 22px; padding: 0; display: grid; place-items: center; }
+.acts svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.meta { font-size: 11px; color: color-mix(in srgb, CanvasText 65%, transparent); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.err { color: #e5534b; }
+progress { grid-column: 1 / -1; width: 100%; height: 4px; appearance: none; border: 0; border-radius: 2px; overflow: hidden;
+  background: color-mix(in srgb, CanvasText 15%, transparent); }
+progress::-webkit-progress-bar { background: transparent; }
+progress::-webkit-progress-value { background: #3a8ee6; border-radius: 2px; transition: width .3s; }
+#empty { margin: auto; color: color-mix(in srgb, CanvasText 60%, transparent); }
+footer { font-size: 11px; color: color-mix(in srgb, CanvasText 60%, transparent); }
+@media (prefers-reduced-motion: reduce) { progress::-webkit-progress-value { transition: none; } }
+/* Video Downloader: what's being saved, then the saved videos with their thumbnails. */
+#lists { flex: 1; overflow: auto; margin: 0 -6px; display: flex; flex-direction: column; }
+#lists ul { margin: 0; overflow: visible; flex: none; }
+h2 { font-size: 11px; font-weight: 600; margin: 8px 6px 2px; color: color-mix(in srgb, CanvasText 60%, transparent); }
+li.video { grid-template-columns: 64px 1fr auto; }
+li.video .thumb { grid-row: span 2; width: 64px; height: 36px; border-radius: 4px; object-fit: cover;
+  background: color-mix(in srgb, CanvasText 12%, transparent); }
+li.video .acts { grid-row: span 2; }
+button[data-armed] { color: #e5534b; }
+/* The first download of yt-dlp and ffmpeg. */
+#setup { display: flex; flex-direction: column; gap: 8px; margin: auto 0; }
+#setup p { margin: 0; line-height: 1.4; }
+#setup progress { grid-column: auto; height: 6px; }
+#setup div { display: flex; gap: 6px; }
+#setup div button { border: 1px solid color-mix(in srgb, CanvasText 25%, transparent); padding: 3px 10px; }
+#setup .note { font-size: 11px; color: color-mix(in srgb, CanvasText 60%, transparent); }
+[hidden] { display: none !important; }

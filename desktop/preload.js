@@ -1,6 +1,6 @@
 // Runs in every frame of every view, before the page's own scripts.
 // The browser's own sfwb:// pages get a bridge to the main process, plugin popups (sfwb-plugin://) the plugin API; websites get the fill-window, login, ad-skip and
-// subtitle scripts.
+// subtitle scripts, and Video Downloader's button while that plugin is on.
 const { contextBridge, ipcRenderer, webFrame } = require('electron');
 
 const LOGIN_WORLD = 1001;   // a separate script world: the page can't see or call anything in it
@@ -31,6 +31,9 @@ if (location.protocol === 'sfwb-plugin:') {
   const handlers = {};
   if (s.login) handlers.sfwbLogin = { postMessage: msg => ipcRenderer.invoke('sfwb:login', msg) };
   if (s.subs) handlers.sfwbSubs = { postMessage: msg => ipcRenderer.invoke('sfwb:subs', msg) };
-  if (s.login || s.subs) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', { messageHandlers: handlers });
-  for (const code of [s.login, s.adskip, s.subs]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
+  if (s.video) handlers.sfwbVideo = { postMessage: msg => ipcRenderer.invoke('sfwb:video', msg) };
+  if (s.login || s.subs || s.video) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', { messageHandlers: handlers });
+  for (const code of [s.login, s.adskip, s.subs, s.video]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
+  // Video Downloader turned off: its button leaves the page.
+  if (s.video) ipcRenderer.on('sfwb:videoOff', () => webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code: 'window.__sfwbVideo && __sfwbVideo.off()' }]));
 }

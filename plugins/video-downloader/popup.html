@@ -1,0 +1,24 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Video Downloader</title>
+<link rel="stylesheet" href="popup.css"></head>
+<body>
+<header>
+  <h1>Video Downloader</h1>
+  <button id="folder" class="link">Open folder</button>
+</header>
+<p id="status" role="status" hidden></p>
+<section id="setup" hidden>
+  <p id="setupText" role="status"></p>
+  <progress id="setupBar" max="1" aria-label="Download"></progress>
+  <div><button id="setupCancel">Cancel</button><button id="setupRetry">Try Again</button></div>
+  <p class="note">Video Downloader needs yt-dlp (Unlicense) and FFmpeg (LGPL), downloaded once from the SFW Browser
+    releases on GitHub. Their licences are kept next to them.</p>
+</section>
+<div id="lists">
+  <ul id="jobs" aria-label="Saving"></ul>
+  <h2 id="savedTitle" hidden>Saved videos</h2>
+  <ul id="videos" aria-labelledby="savedTitle"></ul>
+  <p id="empty" hidden>Videos you save appear here. Point at a playing video and use the download button in its corner.</p>
+</div>
+<script src="popup.js"></script>
+</body></html>

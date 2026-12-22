@@ -883,6 +883,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         v.allowsMagnification = true
         v.navigationDelegate = self
         v.uiDelegate = self
+        VideoDownloader.shared.attach(v)
         observers[ObjectIdentifier(v)] = [
             v.observe(\.title) { [weak self, weak v] _, _ in if let v { self?.titleChanged(v) } },
             v.observe(\.url) { [weak self, weak v] _, _ in if v === self?.web { self?.showURL() } },
@@ -1663,6 +1664,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DNSProxy.shared.recheck()
         }
         // Pages open once the ad-blocking rules compiled last time are looked up (a moment), so the first page is covered too.
+        VideoDownloader.openTab = { [weak self] u in if let c = self?.current { c.addTab(u, at: c.current + 1) } }
         AdBlock.start {
             FastDownloads.shared.start()
             if self.controllers.isEmpty {
@@ -1675,7 +1677,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VPN.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VideoDownloader.shared.stopAll(); VPN.shared.stop() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if panicked { togglePanic() }
         return true

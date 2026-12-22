@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const lib = require('./lib');
 
-const OFFICIAL = { 'fast-downloads': require('./fast-downloads') };
+const OFFICIAL = { 'fast-downloads': require('./fast-downloads'), 'video-downloader': require('./video-downloader') };
 const STORAGE_LIMIT = 1 << 20;   // bytes of JSON a plugin may keep
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 
@@ -28,12 +28,19 @@ function emit(id, event, data) {
   }
 }
 
+/** The Plugins pages get the list again (a plugin's own download moved, or it turned itself off). */
+function pagesChanged() {
+  for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://plugins')) wc.send('sfwb:plugins', module.exports.list());
+}
+
 function start(id) {
   const mod = OFFICIAL[id];
   if (!mod || !byId(id)?.official) return;
   mod.start({
     helper: name => host.helper(byId(id).helpers[name]?.[{ win32: 'win', darwin: 'mac' }[process.platform] || process.platform] || name),
     route: host.route, settings: () => settings(id), emit: (e, d) => emit(id, e, d), changed: host.downloadsChanged, uniquePath: host.uniquePath,
+    dir: path.join(DIR, id), openTab: host.openTab, pluginsChanged: host.pluginsChanged, setupChanged: pagesChanged,
+    disable: () => { module.exports.setEnabled(id, false); pagesChanged(); },
   });
 }
 
@@ -92,7 +99,8 @@ module.exports = {
   init, serve, enabled,
   /** For the Plugins page. */
   list: () => plugins.map(m => ({ id: m.id, name: m.name, version: m.version, description: m.description, author: m.author, official: m.official,
-    enabled: enabled(m.id), icon: icon(m), settings: m.settings.map(d => ({ ...d, value: settings(m.id)[d.key] })) })),
+    enabled: enabled(m.id), icon: icon(m), settings: m.settings.map(d => ({ ...d, value: settings(m.id)[d.key] })),
+    setup: enabled(m.id) && m.official ? OFFICIAL[m.id]?.setup?.() ?? null : null })),
   /** For the toolbar: the plugins that are on and have a popup. */
   toolbar: () => plugins.filter(m => m.popup && enabled(m.id)).map(m => ({ id: m.id, name: m.name, icon: icon(m), popup: m.popup })),
   setEnabled(id, on) {
@@ -110,8 +118,14 @@ module.exports = {
     if (enabled(id)) OFFICIAL[id]?.settingsChanged?.();
     return entry(id).settings[key];
   },
-  /** The official module of a plugin while it is on (for the host's own hooks: downloads, magnet links). */
-  official: id => enabled(id) && byId(id).official ? OFFICIAL[id] : null,
+  /** A plugin's own download (Video Downloader's helpers), from the Plugins page: 'retry' or 'cancel'. */
+  setup(id, action) {
+    const calls = enabled(id) && byId(id).official ? OFFICIAL[id]?.calls : null;
+    if (action === 'retry') calls?.retrySetup?.(); else if (action === 'cancel') calls?.cancelSetup?.();
+  },
+  /** The official module of a plugin while it is on and ready (its own download done), for the host's own hooks:
+   *  downloads, magnet links, Video Downloader's button and library. */
+  official: id => enabled(id) && byId(id).official && OFFICIAL[id].ready?.() !== false ? OFFICIAL[id] : null,
   routeChanged() { for (const m of plugins) if (enabled(m.id)) OFFICIAL[m.id]?.routeChanged?.(); },
   stopAll() { for (const m of plugins) if (enabled(m.id)) OFFICIAL[m.id]?.stop(); },
 };

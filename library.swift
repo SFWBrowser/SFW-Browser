@@ -283,7 +283,10 @@ enum Importer {
                         group.enter()
                         store.setCookie(c) {
                             set += 1
-                            if set % 25 == 0 || set == n { update("Adding cookies… \(set) of \(n)", 0.75 + 0.25 * Double(set) / Double(n)) }
+                            if set % 25 == 0 || set == n {
+                                let fraction: Double = 0.75 + 0.25 * Double(set) / Double(n)
+                                update("Adding cookies… \(set) of \(n)", fraction)
+                            }
                             group.leave()
                         }
                     }
@@ -293,9 +296,10 @@ enum Importer {
                     update("Done", 1)
                     let a = NSAlert()
                     a.messageText = "Imported from \(source.name)"
-                    a.informativeText = "Brought in " + done.joined(separator: ", ") + "."
-                        + (data.problems.isEmpty ? "" : "\n\nCouldn't read:\n" + data.problems.joined(separator: "\n"))
-                        + (kinds.contains(.cookies) ? "\n\nReload open pages to use the imported sign-ins." : "")
+                    var text: String = "Brought in " + done.joined(separator: ", ") + "."
+                    if !data.problems.isEmpty { text += "\n\nCouldn't read:\n" + data.problems.joined(separator: "\n") }
+                    if kinds.contains(.cookies) { text += "\n\nReload open pages to use the imported sign-ins." }
+                    a.informativeText = text
                     finish(a)
                 }
             }

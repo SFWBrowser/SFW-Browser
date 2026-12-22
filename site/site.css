@@ -212,7 +212,7 @@ button.btn[aria-busy="true"] { opacity: .6; cursor: progress; }
 @media (prefers-reduced-motion: reduce) { .wire { animation: none; } * { transition: none !important; } }
 /* changelog */
 .log article { border-top: 1px solid var(--line); padding: 30px 0 8px; max-width: 860px; }
-.log h2 { font-size: clamp(26px, 3vw, 38px); margin: 4px 0 12px; }
+.log h2 { max-width: none; font-size: clamp(26px, 3vw, 38px); margin: 4px 0 12px; }
 .log h2 .ver { color: var(--a2); margin-right: 6px; }
 .log .when { margin: 0; color: var(--dim); font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .06em; }
 .log .when a { color: var(--dim); }

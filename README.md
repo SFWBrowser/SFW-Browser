@@ -93,6 +93,9 @@ load.
   after quitting) and go through the VPN like pages; while the VPN is connecting they wait. Magnet links and torrents
   are off until you turn them on: torrent peers connect directly, not through the VPN, so they see your real address,
   and torrents never run over Tor. Turn the plugin off and the browser's own downloader takes over again.
+  **Video Downloader**, off by default, puts a Download video button over a playing video, saves it in the quality you
+  pick and keeps a library you can watch offline. Turning it on downloads yt-dlp and FFmpeg once (73 to 99 MB). It goes
+  through the VPN too. Protected (DRM) videos can't be saved, and some sites don't work with it.
 - **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
   screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
   screen in a way that still shows the window; Linux has no way to do this.
@@ -197,6 +200,11 @@ with the GPL text and a link to its source. Windows uses the official release, L
 macOS `build.sh` builds it from the pinned release tarball with Apple's TLS (about a minute per architecture the
 first time, then cached). All are checked against pinned SHA-256 checksums.
 
+Video Downloader's [yt-dlp](https://github.com/yt-dlp/yt-dlp) (Unlicense, with the Python packages its build bundles
+under their own licences) and [FFmpeg](https://ffmpeg.org) (LGPL) aren't in the app: it downloads them when the plugin
+is turned on, from the release `helpers-video-1`, checks each archive against a SHA-256 compiled into the app, and keeps
+them with their licence and source files. `scripts/video-helpers.sh` makes those archives.
+
 ## Tests
 
 ```sh
@@ -206,9 +214,10 @@ tests/run-bookmarks-test.sh    # bookmark tree: migration, order, moves, import
 tests/run-subtitles-test.sh    # opaque subtitles: coordinates, parsing, drawing
 tests/run-report-test.sh       # Report a Problem: GitHub link, JSON, sending to a local stub
 tests/run-plugins-test.sh      # plugins, Fast Downloads and screen-share hiding, offline (./build.sh first)
+tests/run-video-test.sh        # Video Downloader, offline (scripts/video-helpers.sh first)
 tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
 tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
-cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:plugins && node test/vpn.e2e.js
+cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:plugins && npm run test:video && node test/vpn.e2e.js
 ```
 
 ## Known limitations

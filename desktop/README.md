@@ -20,8 +20,8 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.5.1.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.5.1.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-0.6.0.exe, an installer with a setup wizard (x64)
+npm run dist:linux   # dist/SFW-Browser-0.6.0.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
@@ -30,7 +30,8 @@ aria2c 1.37.0 for the Fast Downloads plugin (GPL-2.0-or-later; on Windows the ar
 static build of [abcfy2/aria2-static-build](https://github.com/abcfy2/aria2-static-build), on macOS built from source for
 running from source), all checked against pinned checksums. `aria2c-LICENSE.txt` beside it holds its licence and where
 its source is. Building needs Go and an internet connection the first time. The plugins in `../plugins` go into the
-app's resources.
+app's resources. Video Downloader's yt-dlp and ffmpeg aren't bundled: the app downloads them into
+`userData/helpers/video/` when that plugin is turned on (see `../plugins/SPEC.md` and `../scripts/video-helpers.sh`).
 
 Nothing is signed. The Windows installer builds on macOS and Linux too, and so does the AppImage on macOS.
 Windows SmartScreen warns about unsigned installers: click More info, then Run anyway.
@@ -44,6 +45,7 @@ npm run test:subs    # "Keep subtitles opaque" end to end, offline (local pages;
 npm run test:report  # Report a Problem end to end, offline, against a local stub of the report service
 npm run test:hardening  # permissions, the VPN holding pages, panic, session saving and accessibility fixes, offline
 npm run test:plugins # plugins and Fast Downloads end to end, offline (needs aria2c from npm run helpers); SHOTS=<folder> keeps screenshots
+npm run test:video   # Video Downloader end to end, offline: downloading its helpers, then saving videos (needs ../scripts/video-helpers.sh run once)
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 

@@ -1,8 +1,10 @@
 # Local test server for the Fast Downloads test: files with Range support, optionally throttled, and a CONNECT proxy
-# on the same port that sends the made-up host dl.test to this machine. Logs every request to <root>/server.log.
+# on the same port that sends the made-up host dl.test to this machine; it also takes plain HTTP proxy requests
+# ("GET http://dl.test:<port>/f/..."), logged as PROXY. Logs every request to <root>/server.log.
 # argv: root folder (files in <root>/www), port file. GET /f/<name>?rate=<bytes per second per connection>
-#   &need=cookie (403 without the cookie session=yes)  &attach (Content-Disposition)
-import http.server, socketserver, os, sys, time, socket, select, re
+#   &need=cookie (403 without the cookie session=yes)  &attach (Content-Disposition). GET /s<rate>/<name>: the same as
+#   /f/<name>?rate=<rate>, for clients that can't add a query.
+import http.server, socketserver, os, sys, time, socket, select, re, mimetypes
 root, portfile = sys.argv[1], sys.argv[2]
 log = open(os.path.join(root, "server.log"), "a", buffering=1)
 
@@ -25,7 +27,12 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_HEAD(self): self.serve(False)
     def do_GET(self): self.serve(True)
     def serve(self, body):
+        if self.path.startswith("http://"):
+            log.write(f"PROXY {self.command} {self.path}\n")
+            self.path = "/" + self.path.split("/", 3)[3]
         path, _, q = self.path.partition("?")
+        slow = re.match(r"/s(\d+)/", path)
+        if slow: path, q = "/f/" + path[slow.end():], f"{q}&rate={slow.group(1)}"
         h = self.headers
         who = "aria2" if h.get("Want-Digest") else "other"
         log.write(f"{self.command} {path} {who} range={h.get('Range')} cookie={h.get('Cookie')} referer={h.get('Referer')} ua={h.get('User-Agent')}\n")
@@ -34,6 +41,13 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(404); self.send_header("Content-Length", "0"); self.end_headers(); return
         if "need=cookie" in q and "session=yes" not in (h.get("Cookie") or ""):
             self.send_response(403); self.send_header("Content-Length", "0"); self.end_headers(); return
+        if path.endswith(".txt"):   # a player's playlist: refused, with a 200, to anything asking for a page
+            page = "text/html" in (h.get("Accept") or "")
+            data = b"security error" if page else open(f, "rb").read()
+            self.send_response(200); self.send_header("Content-Type", "text/html" if page else "application/x-mpegURL")
+            self.send_header("Content-Length", str(len(data))); self.end_headers()
+            if body: self.wfile.write(data)
+            return
         rate = int(re.search(r"rate=(\d+)", q).group(1)) if "rate=" in q else 0
         size = os.path.getsize(f); start, end = 0, size - 1
         m = re.match(r"bytes=(\d*)-(\d*)", h.get("Range") or "")
@@ -42,7 +56,7 @@ class H(http.server.BaseHTTPRequestHandler):
             self.send_response(206); self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         else: self.send_response(200)
         self.send_header("Accept-Ranges", "bytes"); self.send_header("Content-Length", str(end - start + 1))
-        self.send_header("Content-Type", "application/octet-stream")
+        self.send_header("Content-Type", mimetypes.guess_type(f)[0] or "application/octet-stream")
         if "attach" in q: self.send_header("Content-Disposition", f'attachment; filename="{os.path.basename(path)}"')
         self.end_headers()
         if not body: return

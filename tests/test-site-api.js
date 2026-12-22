@@ -11,7 +11,8 @@ function fakes() {
   const realFetch = globalThis.fetch;
   const asset = (name, n) => ({ name, download_count: n, size: 50e6, browser_download_url: 'https://github.test/' + name });
   const state = { db: new Map(), mails: [], resend: 'ok', github: 'ok', githubCalls: 0, commands: 0,
-    releases: [{ tag_name: 'v0.5.0-rc1', prerelease: true, assets: [asset('SFW-Browser-macOS-0.5.0.zip', 7)] },
+    releases: [{ tag_name: 'helpers-video-9', prerelease: false, assets: [asset('ffmpeg-macos.zip', 900), asset('yt-dlp.tar.gz', 900)] },
+      { tag_name: 'v0.5.0-rc1', prerelease: true, assets: [asset('SFW-Browser-macOS-0.5.0.zip', 7)] },
       { tag_name: 'v0.4.0', assets: [asset('SFW-Browser-macOS-0.4.0.zip', 1193), asset('SFW-Browser-Setup-0.4.0.exe', 3400), asset('SFW-Browser-0.4.0.AppImage', 560)] }] };
   Object.assign(process.env, { UPSTASH_REDIS_REST_URL: REDIS, UPSTASH_REDIS_REST_TOKEN: 'token', RESEND_API_KEY: 're_test',
     REPORT_TO: 'to@example.test', REPORT_TO_FALLBACK: 'fallback@example.test' });

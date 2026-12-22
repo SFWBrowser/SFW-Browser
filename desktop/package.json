@@ -1,7 +1,7 @@
 {
   "name": "sfw-browser",
   "productName": "SFW Browser",
-  "version": "0.5.1",
+  "version": "0.6.0",
   "description": "A minimal browser for watching videos in a small window while you work.",
   "main": "main.js",
   "author": "SFW Browser",
@@ -29,7 +29,8 @@
     "test:subs": "npm run copy-scripts && node test/subs.e2e.js",
     "test:report": "npm run copy-scripts && node test/report.e2e.js",
     "test:hardening": "npm run copy-scripts && node test/hardening.e2e.js",
-    "test:plugins": "npm run copy-scripts && node test/plugins.e2e.js"
+    "test:plugins": "npm run copy-scripts && node test/plugins.e2e.js",
+    "test:video": "npm run copy-scripts && node test/video.e2e.js"
   },
   "build": {
     "appId": "app.sfwb.browser",
@@ -47,6 +48,7 @@
       "vpn.js",
       "plugins.js",
       "fast-downloads.js",
+      "video-downloader.js",
       "pages/**",
       "inject/**"
     ],

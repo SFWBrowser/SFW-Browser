@@ -3,7 +3,7 @@
 set -e
 cd "$(dirname "$0")"
 T=$(mktemp -d)
-trap 'kill $STUB 2>/dev/null; wait $STUB 2>/dev/null; rm -rf "$T"' EXIT
+trap 'kill $STUB 2>/dev/null; wait $STUB 2>/dev/null || true; rm -rf "$T"' EXIT
 cat > "$T/stub.py" <<'PY'
 # /ok answers 200 when the request is JSON with a message, /mail 503 and /busy 429, as the real service does.
 import http.server, json, sys

@@ -109,6 +109,11 @@ done
 cp "$A2/aria2c" "$APP/Contents/MacOS/aria2c"
 install -m 644 "$A2/aria2-LICENSE.txt" "$A2/aria2-SOURCE.txt" "$APP/Contents/Resources/"
 codesign --force --sign - "$APP/Contents/MacOS/aria2c"
+
+# Video Downloader's yt-dlp and ffmpeg aren't bundled: the app downloads them when the plugin is turned on
+# (scripts/video-helpers.sh makes them). An app built over an older one loses its copies.
+rm -rf "$APP/Contents/Resources/yt-dlp" "$APP/Contents/MacOS/ffmpeg" "$APP/Contents/Resources/yt-dlp-LICENSE.txt" \
+  "$APP/Contents/Resources/ffmpeg-LICENSE.txt" "$APP/Contents/Resources/ffmpeg-SOURCE.txt"
 # The plugins (shared with the Windows and Linux app): Resources/plugins/<id>/.
 rm -rf "$APP/Contents/Resources/plugins" && mkdir -p "$APP/Contents/Resources/plugins"
 for p in plugins/*/; do cp -R "${p%/}" "$APP/Contents/Resources/plugins/"; done
@@ -122,7 +127,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>SFWB</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.5.1}</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.6.0}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsArbitraryLoads</key><true/></dict>

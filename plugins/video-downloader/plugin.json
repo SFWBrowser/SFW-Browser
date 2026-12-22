@@ -1,0 +1,13 @@
+{
+  "id": "video-downloader",
+  "name": "Video Downloader",
+  "version": "1.0.0",
+  "description": "Shows a Download button over a playing video, saves it in the quality you pick and keeps it for watching offline. Protected (DRM) videos can't be saved. Turning it on downloads yt-dlp (Unlicense) and FFmpeg (LGPL) once (about 70 to 100 MB) from the SFW Browser releases on GitHub; their licences are kept next to them.",
+  "author": "SFW Browser",
+  "official": true,
+  "defaultEnabled": false,
+  "icon": "icon.svg",
+  "popup": "popup.html",
+  "permissions": ["helper"],
+  "settings": []
+}
