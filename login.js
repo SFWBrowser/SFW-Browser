@@ -7,7 +7,7 @@
   if (!H) return;
 
   let accounts = null;   // asked once per page
-  let host = null, field = null;
+  let host = null, field = null, filling = false;
 
   const visible = i => i.offsetParent !== null || i.getClientRects().length > 0;
   const textual = i => i instanceof HTMLInputElement && /^(text|email|tel|)$/.test(i.type) && visible(i);
@@ -65,8 +65,11 @@
         const pw = await H.postMessage({ fill: a });
         const f = fieldsFor(field);
         close();
-        if (f.user && a) set(f.user, a);
-        if (f.pw && pw) set(f.pw, pw);
+        filling = true;   // moving through the fields to fill them doesn't open the list again
+        try {
+          if (f.user && a) set(f.user, a);
+          if (f.pw && pw) set(f.pw, pw);
+        } finally { filling = false; }
       });
       box.appendChild(b);
     }
@@ -75,13 +78,13 @@
 
   document.addEventListener('focusin', async e => {
     const el = e.target;
-    if (!(el instanceof HTMLInputElement) || !e.isTrusted) return;
+    if (filling || !(el instanceof HTMLInputElement) || !e.isTrusted) return;
     const login = el.type === 'password' || isUser(el) || (textual(el) && el.form && el.form.querySelector('input[type=password]'));
     if (!login) return close();
     if (accounts === null) { try { accounts = await H.postMessage({ accounts: 1 }) || []; } catch { accounts = []; } }
     if (accounts.length && document.activeElement === el) show(el, accounts);
   }, true);
-  document.addEventListener('focusout', () => setTimeout(() => { if (host && !host.matches(':focus-within')) close(); }, 150), true);
+  document.addEventListener('focusout', () => setTimeout(() => { if (document.activeElement !== field) close(); }, 150), true);
   addEventListener('scroll', close, true);
   document.addEventListener('keydown', e => { if (e.key === 'Escape') close(); }, true);
 })();

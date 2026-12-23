@@ -36,6 +36,16 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   ok(await page.inputValue('#email') === 'bob', 'real click fills the username');
   ok(await page.inputValue('#pw') === 's3cret', 'real click fills the password');
   ok(await page.evaluate(() => document.documentElement.lastElementChild.tagName) === 'BODY', 'list closes after filling');
+  // Straight from one field to the next: the first one's closing timer (150 ms) must leave the new list open.
+  const open = () => page.evaluate(() => document.documentElement.lastElementChild.tagName === 'DIV');
+  await page.focus('#email');
+  await page.waitForTimeout(300);
+  await page.focus('#pw');
+  await page.waitForTimeout(400);
+  ok(await open(), 'the list stays when moving to the password field');
+  await page.focus('#search');
+  await page.waitForTimeout(400);
+  ok(!await open(), 'the list closes when moving to another field');
   // A strict site: Trusted Types and no inline styles.
   await page.route('https://strict.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body><input id="email" name="email"><input id="pw" type="password">',
     headers: { 'content-security-policy': "require-trusted-types-for 'script'; trusted-types 'none'; style-src 'none'" } }));
