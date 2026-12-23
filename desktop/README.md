@@ -46,6 +46,7 @@ npm run test:report  # Report a Problem end to end, offline, against a local stu
 npm run test:hardening  # permissions, the VPN holding pages, panic, session saving and accessibility fixes, offline
 npm run test:plugins # plugins and Fast Downloads end to end, offline (needs aria2c from npm run helpers); SHOTS=<folder> keeps screenshots
 npm run test:video   # Video Downloader end to end, offline: downloading its helpers, then saving videos (needs ../scripts/video-helpers.sh run once)
+npm run test:private # private tabs end to end, offline
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 
@@ -61,6 +62,7 @@ encrypts their cookies and passwords with a test key.
 | `main.js` | Windows, tabs, the hover toolbar, shortcuts, panic, downloads, storage, and the API of the browser's own pages |
 | `preload.js` | Runs in every frame: gives `sfwb://` pages their bridge, and gives websites `fill.js`, `login.js`, `adskip.js` and `subs.js` |
 | `adblock.js` | The ad blocker: Ghostery's engine with EasyList, EasyPrivacy, AdGuard Turkish and uBlock Origin's rules for YouTube |
+| `updates.js` | Automatic updates: checks the signed `update.json`, then runs the new installer or replaces the AppImage (`.github/workflows/update-test.yml` tries it on both systems) |
 | `import.js` | Reads bookmarks, history, cookies and passwords from Chromium-based browsers and from Firefox and its forks |
 | `lib.js` | Address completion, the allow list check, password CSV, DNS choices, panic shortcut rules, the bookmarks tree, plugin manifests and aria2's command line |
 | `plugins.js` | The plugin host (`../plugins/SPEC.md`): plugin folders, `plugins.json`, `sfwb-plugin://` pages and their `window.sfwb` |
@@ -90,7 +92,7 @@ old file as `bookmarks-v1.json`.
   | Ctrl+Alt+T | Keep on top (⌥⌘T on macOS) |
   | Alt+Left / Alt+Right | Back / forward |
 
-  There is no menu bar: right-click the tab bar for New Tab, Reopen Closed
+  There is no menu bar: right-click the tab bar for New Tab, New Private Tab, Reopen Closed
   Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, import and export, and Settings.
   Double-click the empty tab bar to maximize the window, and again to restore it.
 - Opacity works on Windows; on Linux the window manager decides, and the slider may do nothing.

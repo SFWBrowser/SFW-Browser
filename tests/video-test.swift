@@ -358,7 +358,21 @@ let offline = "sfwb://offline/\(V.library().first!.id)"
 load(web, URL(string: offline)!)
 check(js(web, "return location.href") as? String != offline, "and the library isn't served")
 n = serverLog().count
+load(web, URL(string: base + "csp.html")!)
 P.setEnabled(id, true)
+check(wait { iso("return typeof window.__sfwbVideo") as? String == "object" }, "turned on again, a page already open gets the button")
+_ = iso("__sfwbVideo.at(340, 240)")
+check(iso("return getComputedStyle(__sfwbVideo.root.getElementById('b')).width") as? String == "34px", "drawn as it should where the page forbids inline styles")
+P.setEnabled(id, false)
+_ = wait { js(web, "return !document.querySelector('sfwb-video')") as? Bool == true }
+P.setEnabled(id, true)
+check(wait { iso("__sfwbVideo.at(340, 240); return __sfwbVideo.root?.host.style.display === 'block' && __sfwbVideo.root.host.isConnected") as? Bool == true },
+      "off and on again without loading the page: it comes back")
+_ = iso("__sfwbVideo.off(); __sfwbVideo.on()")
+check(iso("return !document.querySelector('sfwb-video')") as? Bool == true, "a silent video doesn't bring it up by itself")
+_ = js(web, "document.querySelector('video').muted = false")
+check(wait { iso("return document.querySelector('sfwb-video')?.style.display === 'block'") as? Bool == true }, "one with sound does, with no pointer over it")
+_ = js(web, "document.querySelector('video').muted = true")
 load(web, URL(string: base + "plain.html")!)
 check(iso("return typeof window.__sfwbVideo") as? String == "object" && fetched(n).isEmpty, "turned on again, pages get it back at once, with no download")
 

@@ -63,6 +63,7 @@ const PAGES = {
   '/hls.html': `<!doctype html><title>HLS test</title><video id="v" ${VIDEO}><source src="/media/hls/master.m3u8" type="application/x-mpegURL"><source src="/media/test.mp4" type="video/mp4"></video>`,
   // The page's HTML names no video, and its playlist (a .txt) is refused to anything asking for a page.
   '/player.html': `<!doctype html><title>Show: 11/12</title><video id="v" ${VIDEO}></video><script>v.src = ['', 'media', 'hls', 'master' + '.txt'].join('/');</script>`,
+  '/csp.html': `<!doctype html><meta http-equiv="Content-Security-Policy" content="default-src 'self'; media-src *; require-trusted-types-for 'script'"><title>Strict</title><video src="/media/test.mp4" width="640" height="360" muted autoplay loop playsinline></video>`,
   '/slow.html': `<!doctype html><title>Slow</title><video id="v" ${VIDEO}><source src="/media/hls/master.m3u8?slow" type="application/x-mpegURL"><source src="/media/test.mp4" type="video/mp4"></video>`,
   // Encrypted Media Extensions in use: the video asks for keys (a stand-in for Widevine or FairPlay).
   '/eme.html': `<!doctype html><title>Protected</title><video id="v" src="/media/test.mp4" ${VIDEO}></video>
@@ -342,8 +343,22 @@ const server = http.createServer((req, res) => {
     ok((await M('return w.wc.executeJavaScriptInIsolatedWorld(1001, [{ code: "window.webkit && window.webkit.messageHandlers.sfwbVideo ? 1 : 0" }], true);')) === 0, 'nor the message handler');
     ok(await until(() => !ytdlpRunning().length, 3000), 'no yt-dlp runs, not even a lookup that was under way');
     n = requests.length;
+    await M('w.wc.loadURL(arg);', U('/csp.html'));
+    await until(() => tab('document.title === "Strict" && !document.querySelector("video").paused'));
+    const shown = () => iso('window.__sfwbVideo ? (__sfwbVideo.at(340, 240), !!__sfwbVideo.root?.host.isConnected && __sfwbVideo.root.host.style.display === "block") : false');
     await M('main.plugins.setEnabled("video-downloader", true);');
-    await M('w.wc.reload();');
+    ok(await until(shown), 'turned on again, a page already open gets the button');
+    ok(await iso('getComputedStyle(__sfwbVideo.root.getElementById("b")).width') === '34px', 'drawn as it should where the page forbids inline styles');
+    ok((await iso('(window.webkit?.messageHandlers?.sfwbVideo || window.__sfwbVideoHost).postMessage({ op: "probe", src: "" })'))?.options?.length > 0, 'and it can ask the browser');
+    await M('main.plugins.setEnabled("video-downloader", false);');
+    await until(() => iso('!document.querySelector("sfwb-video")'));
+    await M('main.plugins.setEnabled("video-downloader", true);');
+    ok(await until(shown), 'off and on again without loading the page: it comes back');
+    await iso('__sfwbVideo.off(); __sfwbVideo.on()');
+    ok(await iso('!document.querySelector("sfwb-video")'), "a silent video doesn't bring it up by itself");
+    await tab('document.querySelector("video").muted = false');
+    ok(await until(() => iso('document.querySelector("sfwb-video")?.style.display === "block"')), 'one with sound does, with no pointer over it');
+    await M('w.wc.loadURL(arg);', U('/plain.html'));
     ok(await until(async () => await iso('typeof window.__sfwbVideo') === 'object') && !blobs(n).length, 'turned on again, pages get it back at once, with no download');
   } catch (e) {
     ok(false, 'threw: ' + (e.stack || e));

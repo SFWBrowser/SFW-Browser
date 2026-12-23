@@ -329,6 +329,29 @@ function helperRoute(vpnOff, httpPort, mode) {
   return { hold: !httpPort, proxy: httpPort ? `http://127.0.0.1:${httpPort}` : null, tor: mode === 'tor' };
 }
 
+// MARK: updates (updates.js; ../updates.swift has the same)
+
+const crypto = require('node:crypto');
+const UPDATE_KEY = 'SsMEjR5NSJhSq9crQEQlZ0LI3TcRw6jvMFWgbEyzNKg=';
+/** The manifest in an update.json, { version, files: { win: { name, size, sha256 }, … } }, if `key` signed it; else null. */
+function updateManifest(text, key) {
+  try {
+    if (text.length > 65536) return null;
+    const { signed, signature } = JSON.parse(text);
+    const pub = crypto.createPublicKey({ key: Buffer.concat([Buffer.from('302a300506032b6570032100', 'hex'), Buffer.from(key, 'base64')]), format: 'der', type: 'spki' });
+    if (!crypto.verify(null, Buffer.from(signed), pub, Buffer.from(signature, 'base64'))) return null;
+    const m = JSON.parse(signed);
+    const ok = /^\d+\.\d+\.\d+$/.test(m.version) && Object.values(m.files).every(f => /^[A-Za-z0-9][\w.-]*$/.test(f.name) && f.size > 0 && /^[0-9a-f]{64}$/.test(f.sha256));
+    return ok ? m : null;
+  } catch { return null; }
+}
+/** Whether version a is newer than b. A test build (0.6.1-test) comes before its release. */
+function newerVersion(a, b) {
+  const parts = v => [...[0, 1, 2].map(i => Number(String(v).split('-')[0].split('.')[i]) || 0), String(v).includes('-') ? 0 : 1];
+  const x = parts(a), y = parts(b), i = x.findIndex((n, k) => n !== y[k]);
+  return i >= 0 && x[i] > y[i];
+}
+
 /** aria2c's command line for Fast Downloads: JSON-RPC on 127.0.0.1 only, with a secret; every download added paused
  *  (the host starts the ones that should run); torrents only when allowed. */
 function aria2Args({ port, secret, dir, session, resume, split, proxy, torrents, pid, caBundle }) {
@@ -463,5 +486,5 @@ module.exports = {
   APP_SHORTCUTS, panicKeyOK, inputMatches,
   osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,
   PLUGIN_PERMISSIONS, pluginManifest, pluginSettingValue, pluginSettings, pluginEnabled, helperRoute, aria2Args, aria2Item, aria2Session,
-  VIDEO_HELPERS, videoPlatform, DRM_SITES, drmSite, videoOptions, isStream, videoFileName, videoFormat, ytdlpArgs, ytdlpProgress, netscapeCookies, offlinePage, OFFLINE_CSP, VIDEO_TYPES, byteRange,
+  UPDATE_KEY, updateManifest, newerVersion, VIDEO_HELPERS, videoPlatform, DRM_SITES, drmSite, videoOptions, isStream, videoFileName, videoFormat, ytdlpArgs, ytdlpProgress, netscapeCookies, offlinePage, OFFLINE_CSP, VIDEO_TYPES, byteRange,
 };

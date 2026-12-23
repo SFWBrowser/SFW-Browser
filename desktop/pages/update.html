@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Update</title>
+<style>
+  /* The note at the bottom of the window while an update found at launch is on its way. */
+  html, body { margin: 0; background: transparent; overflow: hidden; font: 12px system-ui, "Segoe UI", sans-serif; color: #eee; }
+  #box { margin: 2px; height: 32px; box-sizing: border-box; padding: 0 6px 0 12px; border-radius: 8px; background: rgba(32, 32, 34, .96);
+    border: 1px solid #fff2; display: flex; align-items: center; justify-content: space-between; gap: 8px; white-space: nowrap; font-variant-numeric: tabular-nums; }
+  button { height: 22px; border: 0; border-radius: 5px; background: #fff2; color: inherit; font: inherit; padding: 0 8px; }
+  button:hover { background: #fff3; }
+  button:focus-visible { outline: 2px solid #6ae; }
+</style></head>
+<body><div id="box"><span id="text" role="status"></span><button id="later" title="It installs the next time the browser opens">Not now</button></div>
+<script>
+sfwb.on('update', t => { document.getElementById('text').textContent = t; });
+document.getElementById('later').onclick = () => sfwb.invoke('updateDecline');
+sfwb.invoke('updateNote').then(t => { document.getElementById('text').textContent = t || ''; });
+</script></body></html>

@@ -98,7 +98,7 @@ final class VideoDownloader: NSObject, PluginModule, WKScriptMessageHandlerWithR
     // MARK: the helpers, downloaded when it's turned on
 
     private(set) var ready = false
-    private var wasOn = false
+    private var wasOn = false, shown = false   // shown: the open pages have the button
     /// state: idle (off) | held | downloading | installing | error | ready
     private(set) var setup = (state: "idle", done: 0, total: 0, error: "")
     /// The download under way: its session (on the route's proxy), the archive it's at, and its temporary folder.
@@ -292,7 +292,13 @@ final class VideoDownloader: NSObject, PluginModule, WKScriptMessageHandlerWithR
     }
     private func apply() {
         for w in pages.allObjects { sync(w.configuration.userContentController) }
-        guard !enabled else { return changed() }
+        guard !enabled else {
+            // The pages already open get the button too (their main frame: WebKit offers no way into the others until they load).
+            if !shown, let js = VideoDownloader.source { for w in pages.allObjects { w.evaluateJavaScript(js + "\n;0", in: nil, in: VideoDownloader.world) { _ in } } }
+            shown = true
+            return changed()
+        }
+        shown = false
         // Off: downloads stop and their parts go, and the buttons leave the open pages (frames' ones at their next click).
         for j in jobs { try? FileManager.default.removeItem(at: partial(j.id)) }
         jobs = []

@@ -1,0 +1,26 @@
+# The desktop app end to end on Linux, with its windows shown on a virtual screen (desktop/test/env.js).
+name: App test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci && npm install --no-save playwright@1.66.0-alpha-2026-12-10
+      - run: |
+          sudo apt-get update -q && sudo apt-get install -yq xvfb openbox gnome-keyring dbus-x11 libsecret-1-0
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          npm run copy-scripts
+          cat > /tmp/run.sh <<'E'
+          echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; export XDG_CURRENT_DESKTOP=GNOME
+          openbox & sleep 1; F=0
+          for t in app private hardening; do echo "== $t"; node test/$t.e2e.js || F=1; done
+          exit $F
+          E
+          SFWB_SHOW=1 xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bash /tmp/run.sh

@@ -382,13 +382,25 @@ enum NetworkRoute {
         return UInt16(bigEndian: a.sin_port) == 0 ? 9 : UInt16(bigEndian: a.sin_port)   // 9 (discard): nothing listens there either
     }()
 
+    /// The private tabs' cookies, storage and cache: in memory only, shared by the private tabs open now, and gone with
+    /// the last of them. On the same route as the other tabs from the start.
+    private(set) static var privateStore: WKWebsiteDataStore?
+    static func openPrivateStore() -> WKWebsiteDataStore {
+        if let s = privateStore { return s }
+        let s = WKWebsiteDataStore.nonPersistent()
+        if #available(macOS 14, *) { s.proxyConfigurations = proxy().map { [$0] } ?? [] }
+        privateStore = s
+        return s
+    }
+    static func dropPrivateStore() { privateStore = nil }
+
     static func apply() {
         guard #available(macOS 14, *) else { return }
         // Secure DNS on: the DNS proxy looks names up (blocked ones fail at once); with the VPN up each connection goes
         // through the tunnel: WARP asks the chosen service through it, Tor gets the name and its exit looks it up.
         let up = VPN.shared.running
         DNSProxy.shared.route(socks: up ? VPN.shared.socksPort : 0, lookUp: up && VPN.shared.mode == .warp)
-        WKWebsiteDataStore.default().proxyConfigurations = proxy().map { [$0] } ?? []
+        for s in [.default(), privateStore].compactMap({ $0 }) { s.proxyConfigurations = proxy().map { [$0] } ?? [] }
         NotificationCenter.default.post(name: .sfwbRoute, object: nil)
     }
 

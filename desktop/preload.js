@@ -34,6 +34,13 @@ if (location.protocol === 'sfwb-plugin:') {
   if (s.video) handlers.sfwbVideo = { postMessage: msg => ipcRenderer.invoke('sfwb:video', msg) };
   if (s.login || s.subs || s.video) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', { messageHandlers: handlers });
   for (const code of [s.login, s.adskip, s.subs, s.video]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
-  // Video Downloader turned off: its button leaves the page.
-  if (s.video) ipcRenderer.on('sfwb:videoOff', () => webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code: 'window.__sfwbVideo && __sfwbVideo.off()' }]));
+  // Video Downloader turned on or off with the page open: its button comes or goes.
+  let bridged = !!s.video;
+  ipcRenderer.on('sfwb:videoOn', (_e, code) => {
+    if (!s.login) return;   // not a website's frame
+    if (!bridged) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, '__sfwbVideoHost', { postMessage: msg => ipcRenderer.invoke('sfwb:video', msg) });
+    bridged = true;
+    webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
+  });
+  ipcRenderer.on('sfwb:videoOff', () => webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code: 'window.__sfwbVideo && __sfwbVideo.off()' }]));
 }

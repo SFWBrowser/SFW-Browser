@@ -1,0 +1,35 @@
+# Automatic updates on real Windows and Linux: builds two versions, installs the older one and lets it update itself
+# from a local server (desktop/test/update-ci.js).
+name: Update test
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  update:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, dist: "dist:win", old: "SFW-Browser-Setup-9.0.0.exe", new: "SFW-Browser-Setup-9.0.1.exe" }
+          - { os: ubuntu-latest, dist: "dist:linux", old: "SFW-Browser-9.0.0.AppImage", new: "SFW-Browser-9.0.1.AppImage" }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    defaults: { run: { working-directory: desktop } }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with: { go-version: "1.26.x", cache: false }
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with: { node-version: 22 }
+      - run: npm ci
+      # Each system's own shell, as in release.yml: Git Bash's tar can't unpack the zips.
+      - run: npm version --no-git-tag-version 9.0.0
+      - run: npm run ${{ matrix.dist }}
+      - run: npm version --no-git-tag-version 9.0.1
+      - run: npm run ${{ matrix.dist }}
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -q && (sudo apt-get install -yq libfuse2t64 xvfb || sudo apt-get install -yq libfuse2 xvfb)
+          xvfb-run -a node test/update-ci.js "dist/${{ matrix.old }}" "dist/${{ matrix.new }}" 9.0.1
+      - if: runner.os == 'Windows'
+        run: node test/update-ci.js "dist/${{ matrix.old }}" "dist/${{ matrix.new }}" 9.0.1

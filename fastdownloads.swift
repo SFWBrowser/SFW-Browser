@@ -288,10 +288,11 @@ final class FastDownloads: PluginModule {
 
     /// A download WebKit started: aria2 takes it over when the plugin is on and it can be fetched again (a GET over
     /// http or https), with the page's cookies, referrer and user agent so signed-in downloads work. `url`: where it
-    /// ended up after redirects. False: the built-in downloader keeps it.
+    /// ended up after redirects. False: the built-in downloader keeps it, as it does a private tab's: aria2.session
+    /// would have the tab's cookies on the disk.
     func take(_ d: WKDownload, url: URL? = nil) -> Bool {
         guard enabled, let req = d.originalRequest, let u = url ?? req.url, u.scheme == "http" || u.scheme == "https",
-              (req.httpMethod ?? "GET") == "GET" else { return false }
+              (req.httpMethod ?? "GET") == "GET", d.webView?.configuration.websiteDataStore.isPersistent != false else { return false }
         let web = d.webView
         d.cancel { _ in }
         let referer = req.value(forHTTPHeaderField: "Referer") ?? web?.url.flatMap { FastDownloads.referrer(from: $0, to: u) }

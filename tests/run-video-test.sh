@@ -27,6 +27,7 @@ echo "<!doctype html><title>Protected</title><video id=v src=/f/test.mp4 $V></vi
 # A page whose HTML names no video, and its player's playlist, a .txt that range-server.py refuses to page visits.
 cp "$W/master.m3u8" "$W/player.txt"
 echo "<!doctype html><title>Show: 11/12</title><p>Player</p>" > "$W/player.html"
+echo "<!doctype html><meta http-equiv=Content-Security-Policy content=\"default-src 'self'; media-src *; require-trusted-types-for 'script'\"><title>Strict</title><video src=/f/test.mp4 width=640 height=360 muted autoplay loop playsinline></video>" > "$W/csp.html"
 echo "<!doctype html><title>DRM stream</title><video src=/f/drm.m3u8></video>" > "$W/drm.html"
 python3 range-server.py "$T" "$T/port" & SERVER=$!
 cp video-test.swift "$T/main.swift"

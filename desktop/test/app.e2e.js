@@ -1,6 +1,7 @@
 // Runs the real app through Playwright and checks it from the main process and the pages: first launch, tabs,
 // shortcuts, address bar completion, find, bookmarks (the star, the bar, drag and drop, the manager), history, zoom, fill window, opacity, keep on top, the ad blocker
 // and its allow list, downloads, login autofill, the hover toolbar, panic, and that settings and tabs survive a restart.
+// Maximizing and the restored opacity need shown windows: SFWB_SHOW=1 (see env.js), in the App test workflow.
 // Run: npm run test:app   (PLAYWRIGHT=<path to the playwright package> if it isn't installed here)
 // Network: only 127.0.0.1 and localhost (see env.js).
 const fs = require('node:fs');
@@ -235,7 +236,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   // Double click on the empty tab bar: maximize, and back.
   const before0 = await inMain('return win.getBounds();');
   await js('bar', 'document.getElementById("tabs").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
-  ok(await until(() => inMain('return win.isMaximized();')), 'a double click on the empty tab bar maximizes the window');
+  if (process.env.SFWB_SHOW) ok(await until(() => inMain('return win.isMaximized();')), 'a double click on the empty tab bar maximizes the window');
   await js('bar', 'document.getElementById("tabs").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
   ok(await until(() => inMain('return !win.isMaximized();')) && await until(async () => JSON.stringify(await inMain('return win.getBounds();')) === JSON.stringify(before0)), 'and again restores its size and place');
   await js('bar', 'document.querySelector(".tab").dispatchEvent(new MouseEvent("dblclick", { bubbles: true }))');
@@ -369,7 +370,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   await inMain(`const { safeStorage, app } = electron;
     const fs = process.mainModule.require('node:fs'), path = process.mainModule.require('node:path');
     fs.writeFileSync(path.join(app.getPath('userData'), 'passwords.bin'), safeStorage.encryptString(JSON.stringify([
-      { host: '127.0.0.1', username: 'alice@example.com', password: 'a' }, { host: '127.0.0.1', username: 'bob', password: 's3cret' },
+      { host: '127.0.0.1', scheme: 'http', username: 'alice@example.com', password: 'a' }, { host: '127.0.0.1', scheme: 'http', username: 'bob', password: 's3cret' },
       { host: 'other.com', username: 'eve', password: 'x' }])));`);
   await js('tab', `location.href = ${JSON.stringify(U('/login.html'))}`);
   await loaded(U('/login.html'));
@@ -385,11 +386,11 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   await inMain(`for (const type of ['mouseDown', 'mouseUp']) tab.sendInputEvent({ type, x: ${Math.round(box[0] + 30)}, y: ${Math.round(box[1] + 22 + 28 + 14)}, button: 'left', clickCount: 1 });`);
   ok(await until(async () => (await js('tab', '[email.value, pw.value].join(" ")')) === 'bob s3cret'), 'a real click fills the username and password');
 
-  // The toolbar appears when the pointer is at the top edge, and hides 0.6s after it leaves. The pointer can't be
-  // moved here, so the window is moved under it.
+  // The toolbar appears when the pointer is at the top edge, and hides 0.6s after it leaves. The pointer is made up:
+  // the real one is someone's.
   await key('tab', 'Escape');
-  const placeTop = y => inMain(`const p = electron.screen.getCursorScreenPoint(); const b = win.getContentBounds();
-    win.setContentBounds({ ...b, x: p.x - 100, y: p.y - ${y} });`);
+  const placeTop = y => inMain(`electron.screen.getCursorScreenPoint = () => { const b = win.getContentBounds(); return { x: b.x + 100, y: b.y + ${y} }; };`);
+  await js('bar', 'document.activeElement?.blur(); report()');   // Escape left the keyboard on the shield, which keeps the toolbar
   await placeTop(400);
   await until(async () => !(await state()).bar, 2000);
   ok(!(await state()).bar, 'toolbar hidden while the pointer is away');
@@ -401,7 +402,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   await placeTop(300);
   await sleep(300);
   ok((await state()).bar, 'it does not hide at once');
-  ok(await until(async () => !(await state()).bar, 1500), 'it hides after the pointer leaves');
+  ok(await until(async () => !(await state()).bar, 1500), 'it hides after the pointer leaves: ' + JSON.stringify([await inMain(`const w = process.mainModule.require(${JSON.stringify(path.join(DIR, 'main.js'))}).wins()[0]; return { busy: w.barBusy, menu: !!w.menuOpen };`), await js('bar', '({ focus: document.hasFocus(), active: document.activeElement?.id || document.activeElement?.tagName, open: [pop, panel, starPanel, plugPanel, ...menus.map(m => m.el)].filter(p => !p.hidden).map(p => p.id || p.className), dragId })')]));
 
   // Panic: pause, mute and minimize; again to undo. Then the cover page.
   await js('tab', `location.href = ${JSON.stringify(U('/player.html'))}`);
@@ -438,7 +439,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   s = await until(async () => { const x = await state(); return x.tabs.length === saved.lastTabs.length && x; });
   ok(s && s.tabURL === saved.lastTabs[saved.lastSelected], 'open tabs are restored, with the same one selected: ' + s?.tabs?.join(' | '));
   ok(s && s.onTop, 'keep on top is restored');
-  ok(s && Math.abs(s.opacity - 0.3) < 0.01, 'opacity is restored');
+  if (process.env.SFWB_SHOW) ok(s && Math.abs(s.opacity - 0.3) < 0.01, 'opacity is restored');
   const b2 = await inMain('return win.getBounds();');
   ok(JSON.stringify(b2) === JSON.stringify(bounds), 'window position and size are restored');
   ok((await state()).pages.length === 0, 'no first-launch windows the second time');

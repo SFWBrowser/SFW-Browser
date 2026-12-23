@@ -36,6 +36,13 @@ const ok = (c, m) => { console.log((c ? 'ok   ' : 'FAIL ') + m); if (!c) fails++
   ok(await page.inputValue('#email') === 'bob', 'real click fills the username');
   ok(await page.inputValue('#pw') === 's3cret', 'real click fills the password');
   ok(await page.evaluate(() => document.documentElement.lastElementChild.tagName) === 'BODY', 'list closes after filling');
+  // A strict site: Trusted Types and no inline styles.
+  await page.route('https://strict.test/', r => r.fulfill({ contentType: 'text/html', body: '<!doctype html><body><input id="email" name="email"><input id="pw" type="password">',
+    headers: { 'content-security-policy': "require-trusted-types-for 'script'; trusted-types 'none'; style-src 'none'" } }));
+  await page.goto('https://strict.test/');
+  await page.click('#email');
+  await page.waitForTimeout(100);
+  ok(await page.evaluate(() => { const h = document.documentElement.lastElementChild; return h.tagName === 'DIV' && h.getBoundingClientRect().height > 80 && h.getBoundingClientRect().top > 5; }), 'the list appears on a strict site too');
   await browser.close();
   console.log(fails ? fails + ' failed' : 'all passed');
   process.exit(fails ? 1 : 0);

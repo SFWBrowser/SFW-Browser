@@ -59,17 +59,22 @@ function isAdPopup(url, opener) {
   return !!match;
 }
 
+/** Blocks in a session's pages: the tabs', and the private tabs'. */
+function attach(session) {
+  session.registerPreloadScript({ type: 'frame', filePath: require.resolve('@ghostery/adblocker-electron-preload') });
+  session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, onBeforeRequest);
+  session.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, onHeadersReceived);
+}
+
 function start(session, s, changed, online) {
   settings = s;
   onChange = changed;
+  attach(session);
   // Cosmetic filters and scriptlets: Ghostery's preload asks for them; answered only where blocking is on.
-  session.registerPreloadScript({ type: 'frame', filePath: require.resolve('@ghostery/adblocker-electron-preload') });
   ipcMain.handle('@ghostery/adblocker/inject-cosmetic-filters', (e, url, msg) => {
     if (blocker && /^https?:/.test(e.senderFrame?.url || '') && activeFor(e.sender.getURL())) return blocker.onInjectCosmeticFilters(e, url, msg);
   });
   ipcMain.handle('@ghostery/adblocker/is-mutation-observer-enabled', () => blocker?.config.enableMutationObserver ?? false);
-  session.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, onBeforeRequest);
-  session.webRequest.onHeadersReceived({ urls: ['<all_urls>'] }, onHeadersReceived);
 
   // Use the engine built last time, and rebuild it when it's old.
   let age = Infinity;
@@ -115,4 +120,4 @@ async function update() {
 /** The network is back (the VPN connected, the computer woke up): a download that failed is tried again now. */
 function retryNow() { if (retryTimer) update(); }
 
-module.exports = { start, update, retryNow, activeFor, isAdPopup, status: () => status, ready: () => !!blocker, GHOSTERY_COMMIT, LISTS, pinned };
+module.exports = { start, attach, update, retryNow, activeFor, isAdPopup, status: () => status, ready: () => !!blocker, GHOSTERY_COMMIT, LISTS, pinned };

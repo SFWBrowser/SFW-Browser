@@ -24,6 +24,8 @@
   .tab { display: flex; align-items: center; gap: 1px; height: 24px; flex: 0 1 170px; min-width: 44px; max-width: 200px; padding: 0 8px 0 0;
     border-radius: 6px; background: #fff1; box-sizing: border-box; overflow: hidden; }
   .tab.sel { background: #fff3; }
+  .tab.secret { background: #8b5cf64d; }
+  .tab.secret.sel { background: #8b5cf699; }
   .tab:focus-visible { outline: 2px solid #6ae; outline-offset: -2px; }
   .tab button { width: 24px; height: 24px; border-radius: 6px; }   /* a 24 px target around a small x */
   .tab button svg { width: 9px; height: 9px; }
@@ -206,15 +208,17 @@ sfwb.on('state', s => {
 // Tabs: click selects, the x or a middle click closes, right-click shows the tab bar menu. From the keyboard: the tab
 // list is one stop; the arrow keys move along it, Enter or Space selects, Delete closes.
 let pageTitle = '';
-sfwb.on('tabs', ({ tabs, current }) => {
+sfwb.on('tabs', ({ tabs, current, secret }) => {
+  $('url').placeholder = secret[current] ? 'Private tab: search or enter address' : 'Search or enter address';
   pageTitle = tabs[current] || '';
   const row = $('tabs');
   const focused = [...row.querySelectorAll('.tab')].indexOf(document.activeElement);   // kept through the redraw
   row.innerHTML = '';
   tabs.forEach((title, i) => {
     const t = document.createElement('div');
-    t.className = 'tab' + (i === current ? ' sel' : '');
-    t.title = title;
+    t.className = 'tab' + (i === current ? ' sel' : '') + (secret[i] ? ' secret' : '');
+    t.title = secret[i] ? `${title} (private)` : title;
+    if (secret[i]) t.setAttribute('aria-label', `${title}, private`);
     t.setAttribute('role', 'tab');
     t.setAttribute('aria-selected', i === current);
     t.tabIndex = i === current ? 0 : -1;

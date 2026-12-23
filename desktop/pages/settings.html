@@ -28,6 +28,9 @@
       <p class="note" id="subsNote">* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque.</p></div>
     <span class="label">Plugins:</span>
     <div><button id="plugins">Plugins…</button></div>
+    <span class="label">Updates:</span>
+    <div><label><input type="checkbox" id="autoUpdate"> Update by itself when the browser opens</label>
+      <p class="note" id="updateStatus" role="status"></p> <button id="updateNow">Check Now</button></div>
     <span class="label">Help:</span>
     <div><button id="report">Report a Problem…</button></div>
   </div>
@@ -81,6 +84,7 @@
       </div>
       <label><input type="radio" name="action" value="quit"> Quit SFW Browser at once</label>
       <p class="note">With the first two, press the shortcut again to bring everything back.</p>
+      <label><input type="checkbox" id="panicClosesPrivate"> Close private tabs too (they don't come back)</label>
     </div>
   </div>
 </section>
@@ -109,6 +113,8 @@ let s;
 for (let p = 10; p <= 90; p += 10) $('minOpacity').add(new Option(p + '%', p / 100));
 $('minOpacity').onchange = e => set('minOpacity', Number(e.target.value));
 $('opaqueSubs').onchange = e => set('opaqueSubs', e.target.checked);
+$('autoUpdate').onchange = e => set('autoUpdate', e.target.checked);
+$('updateNow').onclick = () => call('updateNow');
 $('adblock').onchange = e => set('adblock', e.target.checked);
 $('updateLists').onclick = () => call('updateLists');
 $('clearAllowed').onclick = () => call('clearAllowed');
@@ -132,6 +138,9 @@ async function load() {
   // Linux has no way for an app to keep its windows out of captures.
   $('hideFromCapture').disabled = s.platform === 'linux';
   if (s.platform === 'linux') $('captureNote').textContent = "Linux doesn't let apps keep their windows out of screen sharing and recordings.";
+  $('autoUpdate').checked = s.autoUpdate;
+  $('updateStatus').textContent = s.update.text;
+  $('updateNow').textContent = s.update.ready ? 'Restart and Update' : 'Check Now';
   $('adblock').checked = s.adblock;
   const when = s.adUpdated ? `, updated ${new Date(s.adUpdated).toLocaleString()}` : '';
   $('adStatus').textContent = s.adStatus + (s.adStatus === 'Up to date' ? when : '');
@@ -152,6 +161,7 @@ async function load() {
 // What the panic shortcut does.
 function showAction() {
   for (const r of document.querySelectorAll('[name=action]')) r.checked = r.value === s.panicAction;
+  $('panicClosesPrivate').checked = s.panicClosesPrivate;
   const cover = s.panicAction === 'cover', kind = s.coverKind;
   $('coverKind').value = kind;
   $('coverKind').disabled = $('coverSite').disabled = $('chooseFile').disabled = $('keepReady').disabled = !cover;
@@ -172,6 +182,7 @@ $('coverKind').onchange = async e => {
 };
 const typedSite = () => { const v = $('coverSite').value.trim(); return v && !v.includes('://') ? 'https://' + v : v; };
 $('coverSite').onchange = () => { s.coverSite = typedSite(); $('coverSite').value = s.coverSite; set('coverSite', s.coverSite); };
+$('panicClosesPrivate').onchange = e => set('panicClosesPrivate', e.target.checked);
 $('keepReady').onchange = e => change('keepReady', e.target.checked);
 async function pickFile() { s.coverFile = await call('pickCoverFile'); showAction(); }
 $('chooseFile').onclick = pickFile;

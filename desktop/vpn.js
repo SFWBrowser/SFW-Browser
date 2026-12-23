@@ -27,7 +27,7 @@ const helper = name => {
 // nothing answers), and Tor never goes online.
 const LOCAL = !!process.env.SFWB_LOCAL_ONLY;
 
-let child = null, port = 0, httpPort = 0, status = 'Off', down = false, stopping = false, onChange = () => {}, session = null, getMode = () => 'warp', getDNS = () => '1.1.1.1';
+let child = null, port = 0, httpPort = 0, status = 'Off', down = false, stopping = false, onChange = () => {}, sessions = [], getMode = () => 'warp', getDNS = () => '1.1.1.1';
 const dir = () => app.getPath('userData');
 const pidFile = () => path.join(dir(), 'vpn-helper.pid');
 const off = () => !MODES.some(m => m.id === getMode() && m.id !== 'off');
@@ -199,11 +199,10 @@ async function startTor() {
 // Points the browser at the tunnel when it's up. With the VPN off, straight out (secure DNS still applies); with it on
 // but not up, at a proxy that answers nothing, so pages fail instead of going around the VPN.
 const HOLD = 'socks5://127.0.0.1:9';
+const route = () => port ? { proxyRules: `socks5://127.0.0.1:${port}`, proxyBypassRules: '<local>' }
+  : off() ? { mode: 'direct' } : { proxyRules: HOLD, proxyBypassRules: '<local>' };
 function apply() {
-  if (!session) return;
-  session.setProxy(port ? { proxyRules: `socks5://127.0.0.1:${port}`, proxyBypassRules: '<local>' }
-    : off() ? { mode: 'direct' } : { proxyRules: HOLD, proxyBypassRules: '<local>' });
-  session.closeAllConnections?.();
+  for (const s of sessions) { s.setProxy(route()); s.closeAllConnections?.(); }
 }
 
 /** Ends the helper; the promise settles when it has exited (at most 3 seconds), so a new one can take its files. */
@@ -247,11 +246,15 @@ async function restart() {
 
 /** Before the first page: with the VPN on, every request waits on a proxy that answers nothing until restart() decides. */
 function hold(s, opts) {
-  session = s; getMode = opts.mode; getDNS = opts.dns; onChange = opts.changed;
+  sessions = [s]; getMode = opts.mode; getDNS = opts.dns; onChange = opts.changed;
   endStale();
-  return off() ? Promise.resolve() : session.setProxy({ proxyRules: HOLD, proxyBypassRules: '<local>' });
+  return off() ? Promise.resolve() : s.setProxy({ proxyRules: HOLD, proxyBypassRules: '<local>' });
 }
+
+/** Puts another session (the private tabs') on the same route, and keeps it there; resolves once it is. */
+function attach(s) { sessions.push(s); return s.setProxy(route()); }
+function detach(s) { sessions = sessions.filter(x => x !== s); }
 
 /** down: the VPN is on but its tunnel isn't up (it failed, or dropped and is reconnecting), so pages are held. */
 /** httpPort: the tunnel's local HTTP proxy while it is up, else 0; off: whether the VPN is turned off. */
-module.exports = { MODES, hold, restart, stop, wake, status: () => status, running: () => port !== 0, down: () => down, httpPort: () => httpPort, off, helper };
+module.exports = { MODES, hold, attach, detach, restart, stop, wake, status: () => status, running: () => port !== 0, down: () => down, httpPort: () => httpPort, off, helper };

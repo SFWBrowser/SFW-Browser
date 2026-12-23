@@ -109,6 +109,7 @@ async function download() {
     for (const d of fs.readdirSync(helpersRoot())) if (d !== lib.VIDEO_HELPERS.version && !d.startsWith('.download-')) fs.rmSync(path.join(helpersRoot(), d), { recursive: true, force: true });
     ready = true;
     setSetup({ state: 'ready' });
+    showButtons();
     ctx.pluginsChanged();
   } catch (e) {
     if (install === me && !me.abort.signal.aborted) setSetup({ state: 'error', total, error: /^The download/.test(e.message) ? e.message : `The download failed: ${e.message}.` });
@@ -361,6 +362,12 @@ function serve(req) {
     'content-length': String(end - start + 1), ...(r ? { 'content-range': `bytes ${start}-${end}/${size}` } : {}) } });
 }
 
+const frames = () => allWebContents.getAllWebContents().flatMap(wc => wc.mainFrame?.framesInSubtree || []);
+/** The website frames already open get the button (preload.js runs it there). */
+function showButtons() {
+  for (const f of frames()) if (/^https?:/i.test(f.url)) try { f.send('sfwb:videoOn', module.exports.script()); } catch {}
+}
+
 module.exports = {
   /** The plugin was turned on (or the app started with it on): its helpers are downloaded first if they aren't there
    *  (or are of another version). Downloads cut short by a quit leave nothing behind. */
@@ -369,9 +376,11 @@ module.exports = {
     fs.rmSync(path.join(folder(), '.partial'), { recursive: true, force: true });
     try { for (const d of fs.readdirSync(helpersRoot())) if (d.startsWith('.download-')) fs.rmSync(path.join(helpersRoot(), d), { recursive: true, force: true }); } catch {}
     ready = isReady();
-    if (ready) setup = { state: 'ready', done: 0, total: 0, error: '' };
+    if (ready) { setup = { state: 'ready', done: 0, total: 0, error: '' }; showButtons(); }
     else download();
   },
+  /** Whether videos are being saved. */
+  busy: () => jobs.length > 0,
   /** Whether it can run: its helpers are there. Until then, only its popup and the Plugins page see it. */
   ready: () => ready,
   setup: setupInfo,
@@ -385,7 +394,7 @@ module.exports = {
     probes.clear();
     ctx = null;
     clearTimeout(emitTimer); emitTimer = null;
-    for (const wc of allWebContents.getAllWebContents()) for (const f of wc.mainFrame?.framesInSubtree || []) try { f.send('sfwb:videoOff'); } catch {}
+    for (const f of frames()) try { f.send('sfwb:videoOff'); } catch {}
   },
   /** The VPN came up, went down or changed: running downloads start again on the new route, held ones go on. */
   routeChanged() {

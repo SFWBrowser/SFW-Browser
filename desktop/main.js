@@ -11,6 +11,7 @@ const importer = require('./import');
 const adblock = require('./adblock');
 const vpn = require('./vpn');
 const plugins = require('./plugins');
+const updates = require('./updates');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
 if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
@@ -246,8 +247,29 @@ let panicked = false;
 const hiddenByPanic = [];
 let lastWin = null;
 
-function viewFor(url, transparent) {
-  const v = new WebContentsView({ webPreferences: { preload: PRELOAD, sandbox: true, nodeIntegrationInSubFrames: true } });
+// The private tabs' session: in memory only, shared by the private tabs open now, and gone with the last of them. On the
+// same route and with the same ad blocker as the other tabs; its first page waits until it is.
+let secret = null, secrets = 0;   // { ses, ready }
+function privateSession() {
+  if (!secret) {
+    const ses = session.fromPartition(`private-${process.pid}-${++secrets}`);   // no "persist:": nothing is written to the disk
+    ses.on('will-download', onDownload);
+    adblock.attach(ses);
+    secret = { ses, ready: vpn.attach(ses) };
+  }
+  return secret;
+}
+function privateTabClosed() {
+  if (!secret || [...wins].some(w => w.tabs.some(t => t.secret))) return;
+  const { ses } = secret;
+  secret = null;
+  vpn.detach(ses);
+  ses.clearStorageData().catch(() => {});
+  ses.clearCache().catch(() => {});
+}
+
+function viewFor(url, transparent, ses) {
+  const v = new WebContentsView({ webPreferences: { ...(ses && { session: ses }), preload: PRELOAD, sandbox: true, nodeIntegrationInSubFrames: true } });
   if (transparent) v.setBackgroundColor('#00000000');
   if (url) v.webContents.loadURL(url);
   return v;
@@ -322,6 +344,7 @@ class Win {
     this.shown?.setBounds(full);
     this.bar.setBounds({ x: 0, y: 0, width: w, height: this.barHeight });
     this.find.setBounds({ x: Math.max(0, w - 350), y: 10, width: Math.min(340, w), height: 44 });
+    this.note?.setBounds({ x: Math.max(0, Math.round((w - 260) / 2)), y: Math.max(0, h - 50), width: Math.min(260, w), height: 36 });
     this.cover?.setBounds(full);
     this.readyCover?.setBounds(full);
     this.layoutSubs();
@@ -329,17 +352,20 @@ class Win {
 
   // MARK: tabs
   /** lazy: { title }: the tab is only a placeholder, with no page and no process, until it's first selected. */
-  addTab(url, select = true, index = this.tabs.length, lazy = false) {
-    const v = url && lazy ? { pending: url, pendingTitle: lazy.title } : this.tabView();
+  addTab(url, select = true, index = this.tabs.length, lazy = false, hidden = false) {
+    const v = url && lazy ? { pending: url, pendingTitle: lazy.title } : this.tabView(hidden);
     this.tabs.splice(index, 0, v);
     if (index <= this.current && this.tabs.length > 1) this.current++;
-    if (url && !lazy) v.webContents.loadURL(url);
+    if (url && hidden) secret.ready.then(() => v.webContents?.loadURL(url)).catch(() => {});
+    else if (url && !lazy) v.webContents.loadURL(url);
     if (select) this.select(index); else this.pushState();
     return v;
   }
 
-  tabView() {
-    const v = viewFor(null);
+  /** hidden: a private tab's. */
+  tabView(hidden = false) {
+    const v = viewFor(null, false, hidden && privateSession().ses);
+    v.secret = hidden;
     const wc = v.webContents;
     owner.set(wc, this);
     wc.on('before-input-event', (e, i) => this.key(e, i));
@@ -351,14 +377,14 @@ class Win {
     // Websites can't open the browser's own pages.
     const internal = u => /^sfwb(-plugin)?:/.test(u) && !wc.getURL().startsWith('sfwb:');
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1);
+      if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1, false, hidden);
       return { action: 'deny' };
     });
     wc.on('will-navigate', (e, u) => { if (internal(u)) e.preventDefault(); });
     wc.on('will-redirect', (e, u) => { if (internal(u)) e.preventDefault(); });
-    wc.on('did-navigate', (_e, u) => { addHistory(u, wc.getTitle()); this.changed(v); });
-    wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { addHistory(u, wc.getTitle()); this.changed(v); } });
-    wc.on('page-title-updated', (_e, title) => { historyTitle(wc.getURL(), title); this.changed(v); });
+    wc.on('did-navigate', (_e, u) => { if (!hidden) addHistory(u, wc.getTitle()); this.changed(v); });
+    wc.on('did-navigate-in-page', (_e, u, main) => { if (main) { if (!hidden) addHistory(u, wc.getTitle()); this.changed(v); } });
+    wc.on('page-title-updated', (_e, title) => { if (!hidden) historyTitle(wc.getURL(), title); this.changed(v); });
     wc.on('found-in-page', (_e, r) => this.find.webContents.send('sfwb:found', r));
     wc.on('render-process-gone', (_e, d) => { if (d.reason === 'crashed') wc.reload(); });
     wc.on('context-menu', (_e, p) => this.pageMenu(v, p));
@@ -366,7 +392,7 @@ class Win {
     wc.on('page-favicon-updated', (_e, icons) => {
       const icon = icons.find(i => webURL(i) || (i.startsWith('data:image/') && i.length < 20000));
       wc.favicon = icon;
-      const b = icon && bookmarkFor(wc.getURL());
+      const b = icon && !hidden && bookmarkFor(wc.getURL());
       if (b && b.icon !== icon) { b.icon = icon; bookmarksChanged(); }
     });
     // A click on the page closes the toolbar's popovers (focus alone can't tell: a reload moves it to the page too).
@@ -392,14 +418,22 @@ class Win {
     const v = this.tabs[i];
     if (!v) return;
     const u = tabURL(v);
-    if (/^https?:/.test(u)) closedTabs.push(u);
+    if (/^https?:/.test(u) && !v.secret) closedTabs.push(u);
     if (v === this.shown) { this.win.contentView.removeChildView(v); this.shown = null; }
     this.tabs.splice(i, 1);
     v.webContents?.close();
+    if (v.secret) privateTabClosed();
     if (!this.tabs.length) { this.saveSession(true); this.win.close(); return; }
     if (i < this.current) this.current--;
     else if (i === this.current) { this.current = Math.min(i, this.tabs.length - 1); this.select(this.current); return; }
     this.pushState();
+  }
+
+  /** Closes the private tabs; a window with no others keeps an empty tab. */
+  closePrivateTabs() {
+    const mine = this.tabs.filter(t => t.secret);
+    if (mine.length && mine.length === this.tabs.length) this.addTab(null, false);
+    for (const t of mine) this.closeTab(this.tabs.indexOf(t));
   }
 
   changed(v) {
@@ -411,7 +445,7 @@ class Win {
   saveSession(final = false) {
     if (wins.size !== 1 || !wins.has(this)) return;
     // Web pages only; the selected index counts among those. Titles alone changing saves only at the end (some tick).
-    const keep = this.tabs.map(t => keepURL(tabURL(t)));
+    const keep = this.tabs.map(t => !t.secret && keepURL(tabURL(t)));
     const kept = this.tabs.filter((_, i) => keep[i]), tabs = kept.map(tabURL), titles = kept.map(t => this.tabTitle(t));
     const selected = keep.slice(0, this.current).filter(Boolean).length;
     if (S.lastSelected === selected && JSON.stringify(S.lastTabs) === JSON.stringify(tabs) && (!final || JSON.stringify(S.lastTitles) === JSON.stringify(titles))) return;
@@ -422,11 +456,11 @@ class Win {
   tabTitle(t) {
     if (t.pending) return t.pendingTitle || lib.site(t.pending) || t.pending;
     const wc = t.webContents, url = wc.getURL(), title = wc.getTitle();
-    return title && title !== url && title !== 'about:blank' ? title : lib.site(url) || (url.startsWith('sfwb:') ? url : 'New Tab');
+    return title && title !== url && title !== 'about:blank' ? title : lib.site(url) || (url.startsWith('sfwb:') ? url : t.secret ? 'Private Tab' : 'New Tab');
   }
 
   pushTabs() {
-    this.bar.webContents.send('sfwb:tabs', { tabs: this.tabs.map(t => this.tabTitle(t)), current: this.current });
+    this.bar.webContents.send('sfwb:tabs', { tabs: this.tabs.map(t => this.tabTitle(t)), current: this.current, secret: this.tabs.map(t => !!t.secret) });
     this.saveSession();
   }
 
@@ -451,6 +485,7 @@ class Win {
   tabMenu() {
     const t = [
       { label: 'New Tab', click: () => this.newTab() },
+      { label: 'New Private Tab', click: () => this.newPrivateTab() },
       { label: 'Reopen Closed Tab', enabled: closedTabs.length > 0, click: () => this.reopenTab() },
       { type: 'separator' },
       { label: 'History', click: () => this.showPage('history') },
@@ -477,7 +512,8 @@ class Win {
   pageMenu(v, p) {
     const wc = v.webContents, t = [];
     if (p.linkURL) {
-      if (!p.linkURL.startsWith('sfwb:') || wc.getURL().startsWith('sfwb:')) t.push({ label: 'Open Link in New Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1) });
+      if (!p.linkURL.startsWith('sfwb:') || wc.getURL().startsWith('sfwb:')) t.push({ label: 'Open Link in New Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1, false, v.secret) });
+      if (!v.secret && webURL(p.linkURL)) t.push({ label: 'Open Link in New Private Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1, false, true) });
       t.push(
         { label: 'Copy Link Address', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
     }
@@ -491,6 +527,7 @@ class Win {
   }
 
   newTab() { this.addTab(null, true, this.current + 1); }
+  newPrivateTab() { this.addTab(null, true, this.current + 1, false, true); }
   reopenTab() { const u = closedTabs.pop(); if (u) this.addTab(u, true, this.current + 1); }
   nextTab(d = 1) { this.select((this.current + d + this.tabs.length) % this.tabs.length); }
 
@@ -520,7 +557,7 @@ class Win {
   }
   openURL(url, background) {
     if (!webURL(url)) return;
-    if (background) this.addTab(url, false, this.current + 1); else { this.wc.loadURL(url); this.wc.focus(); }
+    if (background) this.addTab(url, false, this.current + 1, false, !!this.tab.secret); else { this.wc.loadURL(url); this.wc.focus(); }
   }
 
   // MARK: toolbar
@@ -579,6 +616,18 @@ class Win {
 
   toggleFill() {
     this.wc.executeJavaScript('window.__sfwbToggle && window.__sfwbToggle()', true).catch(() => {});
+  }
+
+  /** The note about an update on its way (see updates.js); null takes it away. */
+  updateNote(text) {
+    if (!text || this.cover) {
+      if (this.note) { this.win.contentView.removeChildView(this.note); this.note.webContents.close(); this.note = null; }
+    } else if (!this.note) {
+      this.note = viewFor('sfwb://update', true);
+      owner.set(this.note.webContents, this);
+      this.win.contentView.addChildView(this.note);
+      this.layout();
+    } else this.note.webContents.send('sfwb:update', text);
   }
 
   // MARK: find
@@ -670,6 +719,7 @@ class Win {
   /** Covers the window with an unrelated page, fully opaque, leaving the tabs untouched underneath. */
   showCover(url) {
     if (this.cover) return;
+    this.updateNote(null);
     const v = this.readyCover && this.readyTarget === url ? this.readyCover : this.coverView(url);
     v.setVisible(true);
     this.win.contentView.addChildView(v);
@@ -767,7 +817,7 @@ class Win {
     } else if (ctrl && !i.alt) {
       f = {
         t: () => sh ? this.reopenTab() : this.newTab(),
-        n: () => !sh && new Win([]),
+        n: () => sh ? this.newPrivateTab() : new Win([]),
         w: () => sh ? this.win.close() : this.closeTab(this.current),
         l: () => this.focusAddress(),
         r: () => sh ? this.wc.reloadIgnoringCache() : this.wc.reload(),
@@ -805,6 +855,7 @@ class Win {
     clearTimeout(this.hideTimer);
     for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close();
     wins.delete(this);
+    privateTabClosed();
     if (lastWin === this) lastWin = [...wins].pop() || null;
   }
 }
@@ -845,6 +896,7 @@ function togglePanic() {
     return;
   }
   for (const w of wins) { w.hideSubs(); w.bar.webContents.send('sfwb:pageClick'); }   // first, before anything else moves; closes the popovers and plugin popups
+  if (S.panicClosesPrivate) for (const w of wins) w.closePrivateTabs();
   const action = S.panicAction || 'minimize';
   if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(true); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
@@ -917,7 +969,7 @@ function openSettings(first) {
 // Report a Problem: the address of the page in front when it was opened can go with it.
 let reportPage = null, quitting = false;
 function openReport(w) {
-  const url = w?.wc.getURL();
+  const url = w?.tab?.secret ? '' : w?.wc.getURL();
   reportPage = webURL(url) ? url : null;
   const open = pageWindows.report && !pageWindows.report.isDestroyed();
   const win = openPageWindow('report', 'sfwb://report', { width: 500, height: 526, useContentSize: true, resizable: false });
@@ -1030,12 +1082,26 @@ async function runImport(sender, index, kinds) {
 
 // MARK: the API of the browser's own pages (sfwb://). Only those pages can call it.
 
+const updater = {
+  get automatic() { return S.autoUpdate ?? true; },
+  get tried() { return S.updateTried; },
+  set tried(v) { S.updateTried = v; dirty('settings'); flush(); },
+  route: () => lib.helperRoute(vpn.off(), vpn.httpPort(), S.vpn || 'warp'),
+  mayRestart: () => !secret && !panicked && !!S.panicSetUp && ![...wins].some(w => w.cover) && !downloads.some(d => d.state === 'Downloading')
+    && !plugins.official('video-downloader')?.busy(),
+  changed() {
+    for (const w of wins) w.updateNote(w === (lastWin || w) ? updates.note() : null);
+    for (const wc of allWebContents.getAllWebContents()) if (wc.getURL().startsWith('sfwb://settings')) wc.send('sfwb:settings');
+  },
+};
 const SETTABLE = {
+  autoUpdate: () => { if (S.autoUpdate) updates.check(); },
   minOpacity: () => { for (const w of wins) { w.setOpacity(w.win.getOpacity()); w.pushState(); } },
   adblock: adChanged,
   dns: () => { applyDNS(); if (vpn.running()) vpn.restart(); },   // the tunnel asks the chosen DNS service too
   vpn: () => vpn.restart(),
   panicAction: prepareCovers, coverKind: prepareCovers, coverSite: prepareCovers, keepReady: prepareCovers,
+  panicClosesPrivate: () => {},
   opaqueSubs: () => { for (const w of wins) w.updateSubs(); },
   hideFromCapture: applyCapture,
 };
@@ -1121,12 +1187,13 @@ const api = {
   openDownloads: () => shell.openPath(app.getPath('downloads')),
   // settings
   settings: () => ({
+    autoUpdate: updater.automatic, update: updates.status(),
     minOpacity: S.minOpacity ?? 0.5, opaqueSubs: !!S.opaqueSubs, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
     allowed: S.adblockAllow || [], dns: S.dns || 'adguard', dnsChoices: lib.DNS_CHOICES,
     vpn: S.vpn || 'warp', vpnChoices: vpn.MODES, vpnStatus: vpn.status(), vpnDown: vpn.down(),
     panicShortcut: S.panicShortcut || '', panicOK: panicRegistered || !S.panicShortcut,
     panicAction: S.panicAction || 'minimize', coverKind: S.coverKind || 'google', coverSite: S.coverSite || '', coverFile: S.coverFile || '',
-    keepReady: S.keepReady ?? true, platform: process.platform, hideFromCapture: !!S.hideFromCapture,
+    keepReady: S.keepReady ?? true, panicClosesPrivate: !!S.panicClosesPrivate, platform: process.platform, hideFromCapture: !!S.hideFromCapture,
   }),
   set: (_, key, value) => {
     if (!(key in SETTABLE)) throw new Error('unknown setting');
@@ -1134,6 +1201,9 @@ const api = {
     dirty('settings');
     SETTABLE[key]();
   },
+  updateNow: () => { if (updates.status().ready) updates.restart(); else updates.check(); },
+  updateDecline: () => updates.decline(),
+  updateNote: () => updates.note(),
   openSettings: () => { openSettings(false); },
   updateLists: () => { adblock.update(); },
   vpnRetry: () => { vpn.restart(); },
@@ -1227,7 +1297,11 @@ function reloadFailed() {
   for (const w of wins) {
     for (const v of [...w.tabs, w.readyCover]) {
       const wc = v?.webContents;
-      if (wc && !wc.isDestroyed() && wc.failedLoad) wc.loadURL(wc.failedLoad);
+      // A moment later, and only if nothing else has started to load by then: right after a failure, with another load
+      // close by, this crashed Electron 45 (a use after free; test/private.e2e.js, about one run in five).
+      if (wc && !wc.isDestroyed() && wc.failedLoad) setTimeout(() => {
+        if (!wc.isDestroyed() && wc.failedLoad && !wc.isLoading()) wc.loadURL(wc.failedLoad).catch(() => {});
+      }, 300);
     }
   }
 }
@@ -1266,6 +1340,8 @@ else {
     if (Array.isArray(oldBookmarks) && oldBookmarks.length && !fs.existsSync(file('bookmarks-v1.json'))) fs.copyFileSync(file('bookmarks.json'), file('bookmarks-v1.json'));
     store = { settings: load('settings.json', {}), history: load('history.json', []), bookmarks: lib.bmMigrate(oldBookmarks) };
     S = store.settings;
+    // A version downloaded earlier goes in first; not when a link opened the browser, which would get lost.
+    if (!argURLs(process.argv).length && updates.installAtLaunch(updater)) return app.exit(0);
     // On Windows and Linux no menu, so no stray accelerators; on macOS (for development) the standard Edit menu for copy and paste.
     Menu.setApplicationMenu(isMac ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { label: 'View', submenu: [
       { label: 'Show or Hide Bookmarks Bar', accelerator: 'Ctrl+Shift+B', registerAccelerator: false, click: () => { toggleBookmarksBar(); lastWin?.showBar(); } },
@@ -1282,7 +1358,7 @@ else {
     await vpn.hold(session.defaultSession, {
       mode: () => S.vpn || 'warp',
       dns: () => (lib.DNS_CHOICES.find(d => d.id === (S.dns || 'adguard'))?.addresses || ['1.1.1.1'])[0] || '1.1.1.1',
-      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') { reloadFailed(); adblock.retryNow(); } plugins.routeChanged(); },
+      changed: () => { adChanged(); if (vpn.running() || vpn.status() === 'Off') { reloadFailed(); adblock.retryNow(); } plugins.routeChanged(); updates.routeChanged(); },
     });
     plugins.init({
       helper: name => vpn.helper(name), write: writeFileSafe, uniquePath, downloadsChanged,
@@ -1301,6 +1377,7 @@ else {
     }, adChanged, online);
     const urls = argURLs(process.argv);
     if (urls.length) new Win(urls); else if (S.lastTabs?.length) new Win(S.lastTabs, S.lastSelected || 0, Array.isArray(S.lastTitles) ? S.lastTitles : []); else new Win([HOME]);
+    updates.start(updater);
     // Waking from sleep: the tunnel is checked at once, and lists that couldn't be downloaded are tried again.
     powerMonitor.on('resume', () => { vpn.wake(); adblock.retryNow(); });
     if (!S.importOffered) {

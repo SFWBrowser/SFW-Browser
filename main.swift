@@ -263,6 +263,11 @@ struct PanicPrefs {
         set { defaults.set(newValue, forKey: "coverSite") }
     }
     /// Keep the cover page loaded in the background so it shows instantly.
+    /// Private tabs close when the panic key is pressed, and don't come back.
+    static var closesPrivate: Bool {
+        get { defaults.bool(forKey: "panicClosesPrivate") }
+        set { defaults.set(newValue, forKey: "panicClosesPrivate") }
+    }
     static var keepReady: Bool {
         get { defaults.object(forKey: "coverKeepReady") as? Bool ?? true }
         set { defaults.set(newValue, forKey: "coverKeepReady") }
@@ -294,6 +299,7 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
     let fileLabel = NSTextField(labelWithString: "")
     let chooseFile = NSButton(title: "Choose…", target: nil, action: nil)
     let keepReady = NSButton(checkboxWithTitle: "Keep ready", target: nil, action: nil)
+    let closesPrivate = NSButton(checkboxWithTitle: "Close private tabs too (they don't come back)", target: nil, action: nil)
     let keepNote = NSTextField(labelWithString: "Opens instantly; may use a few MB more memory.")
 
     init() {
@@ -326,6 +332,8 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         fileLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         chooseFile.target = self
         chooseFile.action = #selector(pickFile)
+        closesPrivate.target = self
+        closesPrivate.action = #selector(closesPrivateChanged)
         keepReady.target = self
         keepReady.action = #selector(keepReadyChanged)
         keepReady.toolTip = "Keeps the chosen website or file loaded in the background, so when you press the panic key it "
@@ -346,7 +354,7 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         indent.alignment = .leading
         indent.spacing = 4
         indent.edgeInsets = NSEdgeInsets(top: 0, left: 20, bottom: 0, right: 0)
-        let actions = NSStackView(views: [radios[.minimize]!, radios[.cover]!, indent, radios[.quit]!, restoreNote])
+        let actions = NSStackView(views: [radios[.minimize]!, radios[.cover]!, indent, radios[.quit]!, restoreNote, closesPrivate])
         actions.orientation = .vertical
         actions.alignment = .leading
         actions.spacing = 6
@@ -427,7 +435,9 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
     }
 
     // MARK: action
+    @objc func closesPrivateChanged() { PanicPrefs.closesPrivate = closesPrivate.state == .on }
     func loadAction() {
+        closesPrivate.state = PanicPrefs.closesPrivate ? .on : .off
         radios.forEach { $0.value.state = $0.key == PanicPrefs.action ? .on : .off }
         coverPopup.selectItem(at: ["google": 0, "site": 1, "file": 2][PanicPrefs.coverKind.rawValue]!)
         siteField.stringValue = PanicPrefs.coverSite
@@ -512,6 +522,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     let dnsPopup = NSPopUpButton()
     let vpnPopup = NSPopUpButton()
     let vpnStatus = NSTextField(wrappingLabelWithString: "")
+    let updateBox = NSButton(checkboxWithTitle: "Update by itself when the browser opens", target: nil, action: nil)
+    let updateStatus = NSTextField(wrappingLabelWithString: "")
+    let updateButton = NSButton(title: "", target: nil, action: nil)
 
     init() {
         let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 560, height: 300), styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
@@ -534,6 +547,12 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
             + ScreenShare.note)
         shareNote.font = .systemFont(ofSize: 11)
         shareNote.textColor = .secondaryLabelColor
+        updateBox.target = self
+        updateBox.action = #selector(updateToggled)
+        updateButton.target = self
+        updateButton.action = #selector(updateNow)
+        updateStatus.font = .monospacedDigitSystemFont(ofSize: 11, weight: .regular)
+        updateStatus.textColor = .secondaryLabelColor
         let opacity = NSGridView(views: [[NSTextField(labelWithString: "Lowest opacity:"), minPopup],
                                          [NSGridCell.emptyContentView, hint],
                                          [NSGridCell.emptyContentView, subsBox],
@@ -544,6 +563,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
                                           NSButton(title: "Plugins…", target: self, action: #selector(openPlugins))],
                                          [NSTextField(labelWithString: "Bookmarks:"),
                                           NSButton(title: "Bookmark Manager…", target: self, action: #selector(openBookmarks))],
+                                         [NSTextField(labelWithString: "Updates:"), updateBox],
+                                         [NSGridCell.emptyContentView, updateStatus],
+                                         [NSGridCell.emptyContentView, updateButton],
                                          [NSTextField(labelWithString: "Help:"),
                                           NSButton(title: "Report a Problem…", target: self, action: #selector(reportProblem))]])
         opacity.column(at: 0).xPlacement = .trailing
@@ -637,6 +659,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
             hint.widthAnchor.constraint(equalToConstant: 300),
             subsNote.widthAnchor.constraint(equalToConstant: 420),
             shareNote.widthAnchor.constraint(equalToConstant: 420),
+            updateStatus.widthAnchor.constraint(equalToConstant: 420),
             head.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
             adNote.widthAnchor.constraint(equalToConstant: 500),
             dnsNote.widthAnchor.constraint(equalToConstant: 470),
@@ -647,6 +670,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbAdBlock, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbVPN, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbScreenShare, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(refresh), name: .sfwbUpdate, object: nil)
         refresh()
         // Full height when it fits, else the screen's height; resizable up to the full height.
         let full = stack.fittingSize
@@ -661,6 +685,9 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         minPopup.selectItem(withTag: Int((minOpacity * 100).rounded()))
         subsBox.state = OpaqueSubtitles.enabled ? .on : .off
         shareBox.state = ScreenShare.hidden ? .on : .off
+        updateBox.state = Updates.automatic ? .on : .off
+        updateStatus.stringValue = Updates.shared.status
+        updateButton.title = Updates.waiting == nil ? "Check Now" : "Restart and Update"
         adBox.state = AdBlock.enabled ? .on : .off
         dnsPopup.selectItem(at: DNSChoice.all.firstIndex { $0.id == DNSChoice.current.id } ?? 0)
         vpnPopup.selectItem(at: VPNMode.allCases.firstIndex(of: VPN.shared.mode) ?? 0)
@@ -681,6 +708,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func adToggled() { AdBlock.enabled = adBox.state == .on }
     @objc func adUpdateNow() { AdBlock.update() }
     @objc func adClearAllowed() { AdBlock.allowed = [] }
+    @objc func updateToggled() { Updates.automatic = updateBox.state == .on }
+    @objc func updateNow() { if Updates.waiting == nil { Updates.shared.check() } else { Updates.shared.restart() } }
     @objc func openBookmarks() { BookmarkManager.show() }
     @objc func reportProblem() { (NSApp.delegate as? AppDelegate)?.reportProblem(nil) }
     @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
@@ -715,6 +744,8 @@ final class TabView: NSView {
         }
     }
     private var closeAction: () -> Void = {}
+    /// A private tab's button: tinted, and called so by VoiceOver.
+    var secret = false { didSet { needsDisplay = true; toolTip = secret ? "Private tab" : nil; setAccessibilityRoleDescription(secret ? "private tab" : "tab") } }
 
     init(title: String, onClose: @escaping () -> Void) {
         let x = NSImage(systemSymbolName: "xmark", accessibilityDescription: "Close \(title)")!
@@ -761,10 +792,16 @@ final class TabView: NSView {
         let p = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 6, yRadius: 6)
         NSColor.labelColor.withAlphaComponent(selected ? 0.18 : 0.06).setFill()
         p.fill()
+        if secret { NSColor.systemPurple.withAlphaComponent(selected ? 0.55 : 0.3).setFill(); p.fill() }
     }
 }
 
 // MARK: window
+
+extension WKWebView {
+    /// A private tab: nothing it does is kept (see NetworkRoute.privateStore).
+    var isPrivate: Bool { !configuration.websiteDataStore.isPersistent }
+}
 
 final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate, NSWindowDelegate, NSPopoverDelegate,
                                NSMenuItemValidation {
@@ -876,8 +913,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     // MARK: tabs
     /// A tab's web view. `opened`: the configuration WebKit passes for a window a page opens; it already carries the
     /// opener's scripts and handlers, and keeps window.opener and any POST body.
-    func makeWebView(_ opened: WKWebViewConfiguration? = nil) -> WKWebView {
-        let v = WKWebView(frame: .zero, configuration: opened ?? newConfiguration())
+    func makeWebView(_ opened: WKWebViewConfiguration? = nil, secret: Bool = false) -> WKWebView {
+        let v = WKWebView(frame: .zero, configuration: opened ?? newConfiguration(secret: secret))
         v.customUserAgent = safariUA
         v.allowsBackForwardNavigationGestures = true
         v.allowsMagnification = true
@@ -890,8 +927,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         ]
         return v
     }
-    func newConfiguration() -> WKWebViewConfiguration {
+    func newConfiguration(secret: Bool = false) -> WKWebViewConfiguration {
         let cfg = WKWebViewConfiguration()
+        if secret { cfg.websiteDataStore = NetworkRoute.openPrivateStore() }
         cfg.preferences.isElementFullscreenEnabled = true
         cfg.mediaTypesRequiringUserActionForPlayback = []
         cfg.userContentController.add(Downloads.shared, name: "sfwb")
@@ -906,8 +944,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
 
     @discardableResult
-    func addTab(_ url: URL?, select sel: Bool = true, at index: Int? = nil, configuration: WKWebViewConfiguration? = nil) -> WKWebView {
-        let v = makeWebView(configuration)
+    func addTab(_ url: URL?, select sel: Bool = true, at index: Int? = nil, configuration: WKWebViewConfiguration? = nil, secret: Bool = false) -> WKWebView {
+        let v = makeWebView(configuration, secret: secret)
         let i = index ?? tabs.count
         tabs.insert(v, at: i)
         if i <= current && tabs.count > 1 && !sel { current += 1 }
@@ -949,7 +987,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     func closeTab(_ i: Int) {
         guard tabs.indices.contains(i) else { return }
         let v = tabs[i], id = ObjectIdentifier(v)
-        if let u = heldLoads[id] ?? v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
+        if !v.isPrivate, let u = heldLoads[id] ?? v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
         v.stopLoading()
         v.pauseAllMediaPlayback(completionHandler: nil)
         observers[id] = nil
@@ -959,13 +997,22 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         revivals[id] = nil
         tabs.remove(at: i)
         v.removeFromSuperview()
+        if v.isPrivate { (NSApp.delegate as? AppDelegate)?.privateTabClosed() }
         if tabs.isEmpty { window?.close(); return }
         if i < current { current -= 1 } else if i == current { current = min(i, tabs.count - 1) }
         select(current)
     }
 
+    /// Closes the private tabs; a window with no others keeps an empty tab.
+    func closePrivateTabs() {
+        let mine = tabs.filter(\.isPrivate)
+        guard !mine.isEmpty else { return }
+        if mine.count == tabs.count { addTab(nil, select: false) }
+        for v in mine { if let i = tabs.firstIndex(of: v) { closeTab(i) } }
+    }
+
     func tabTitle(_ v: WKWebView) -> String {
-        (v.title?.isEmpty == false ? v.title! : (v.url ?? heldLoads[ObjectIdentifier(v)])?.host) ?? "New Tab"
+        (v.title?.isEmpty == false ? v.title! : (v.url ?? heldLoads[ObjectIdentifier(v)])?.host) ?? (v.isPrivate ? "Private Tab" : "New Tab")
     }
     /// A page's title changed: only its tab's label changes.
     func titleChanged(_ v: WKWebView) { tabViews[ObjectIdentifier(v)]?.title = tabTitle(v) }
@@ -983,6 +1030,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                     if let self, let v, let idx = self.tabs.firstIndex(of: v) { self.select(idx) }
                 }
                 t.menu = tabBarMenu
+                t.secret = v.isPrivate
                 tabViews[ObjectIdentifier(v)] = t
                 return t
             }()
@@ -999,14 +1047,14 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
 
     /// The tabs worth restoring (web pages), and which of them is selected.
     var sessionTabs: (urls: [String], selected: Int?) {
-        let kept = tabs.enumerated().compactMap { i, v in (heldLoads[ObjectIdentifier(v)] ?? v.url).map { (i, $0.absoluteString) } }
+        let kept = tabs.enumerated().filter { !$1.isPrivate }.compactMap { i, v in (heldLoads[ObjectIdentifier(v)] ?? v.url).map { (i, $0.absoluteString) } }
             .filter { $0.1.hasPrefix("http") && $0.1.count <= History.maxURL }
         return (kept.map(\.1), kept.firstIndex { $0.0 == current })
     }
 
     lazy var tabBarMenu: NSMenu = {
         let m = NSMenu()
-        for (title, sel) in [("New Tab", #selector(newTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
+        for (title, sel) in [("New Tab", #selector(newTab)), ("New Private Tab", #selector(newPrivateTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
                              ("History", #selector(showHistory)), ("Bookmark Manager", #selector(showBookmarks)),
                              ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)), ("Plugins", #selector(showPlugins)),
                              ("Find on Page", #selector(showFind)), ("", nil),
@@ -1018,8 +1066,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }()
 
     @objc func openSettings() { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc func reportProblem() { ReportController.show(page: web.url) }
+    @objc func reportProblem() { ReportController.show(page: web.isPrivate ? nil : web.url) }
     @objc func newTab() { addTab(nil, at: current + 1) }
+    @objc func newPrivateTab() { addTab(nil, at: current + 1, secret: true) }
     @objc func closeCurrentTab() { closeTab(current) }
     @objc func nextTab() { select((current + 1) % tabs.count) }
     @objc func previousTab() { select((current - 1 + tabs.count) % tabs.count) }
@@ -1037,7 +1086,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     @objc func showHistory() { showPage(historyURL, html: History.shared.html()) }
     @objc func showBookmarks() { BookmarkManager.opener = { [weak self] u, t in self?.open(u, newTab: t) }; BookmarkManager.show() }
     func open(_ u: URL, newTab: Bool) {
-        if newTab { addTab(u, select: false, at: current + 1) } else { load(u, in: web); window?.makeFirstResponder(web) }
+        if newTab { addTab(u, select: false, at: current + 1, secret: web.isPrivate) } else { load(u, in: web); window?.makeFirstResponder(web) }
     }
     @objc func toggleBookmarksBar() { BookmarkBar.shown.toggle() }
     @objc func applyBookmarksBar() {
@@ -1410,6 +1459,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         updateShield()
         updateStar()
         let u = heldLoads[ObjectIdentifier(web)] ?? web.url
+        urlField.placeholderString = web.isPrivate ? "Private tab: search or enter address" : "Search or enter address"
         urlField.stringValue = (u == nil || u?.absoluteString == "about:blank") ? "" : u!.absoluteString
     }
     @objc func go() {
@@ -1522,8 +1572,10 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
 
     // MARK: web delegates
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-        if let u = webView.url { History.shared.add(url: u, title: webView.title ?? "") }
-        Favicons.capture(webView)
+        if !webView.isPrivate {
+            if let u = webView.url { History.shared.add(url: u, title: webView.title ?? "") }
+            Favicons.capture(webView)
+        }
         titleChanged(webView)
         (NSApp.delegate as? AppDelegate)?.saveSession()
     }
@@ -1542,7 +1594,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         // ⌘-click a link: open it in a background tab.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            let u = action.request.url, let i = tabs.firstIndex(of: webView) {
-            addTab(u, select: false, at: i + 1)
+            addTab(u, select: false, at: i + 1, secret: webView.isPrivate)
             decisionHandler(.cancel); return
         }
         if action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload {
@@ -1626,6 +1678,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         if app?.controllers.count ?? 0 > 1 { app?.controllers.removeAll { $0 === self } }
         app?.saveSession()
         tabs.forEach { $0.stopLoading(); $0.removeFromSuperview() }
+        if tabs.contains(where: \.isPrivate) { app?.privateTabClosed(in: self) }
         app?.controllers.removeAll { $0 === self }
     }
 }
@@ -1646,7 +1699,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             ?? NSApp.orderedWindows.lazy.compactMap { $0.windowController as? BrowserController }.first ?? controllers.last
     }
 
+    let updateNote = UpdateNote()
+
     func applicationDidFinishLaunching(_ n: Notification) {
+        // A version downloaded earlier goes in first; not when a link opened the browser, which would get lost.
+        if controllers.isEmpty && Updates.installAtLaunch() { exit(0) }
         buildMenu()
         installExtraKeys()
         PanicHotkey.action = { [weak self] in self?.togglePanic() }
@@ -1671,6 +1728,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                 let urls = (defaults.stringArray(forKey: "lastTabs") ?? []).compactMap(URL.init(string:))
                 self.open(urls.isEmpty ? [URL(string: "https://www.google.com")!] : urls, selected: defaults.integer(forKey: "lastSelected"))
             }
+            Updates.shared.mayRestart = { !self.panicked && VideoDownloader.shared.jobs.isEmpty && NSApp.modalWindow == nil && defaults.bool(forKey: "panicSetUp")
+                && NetworkRoute.privateStore == nil }
+            NotificationCenter.default.addObserver(forName: .sfwbUpdate, object: nil, queue: .main) { _ in
+                self.updateNote.update(in: self.current?.window?.contentView)
+            }
+            Updates.shared.start()
             if !defaults.bool(forKey: "importOffered") { Importer.run(firstLaunch: true) }
             if defaults.bool(forKey: "panicSetUp"), Shortcut.saved != nil { self.registerPanic() } else { PanicSettingsView.firstLaunch() }
         }
@@ -1694,6 +1757,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         c.showWindow(nil)
     }
     @objc func newWindow(_ s: Any?) { open([]) }
+    /// Once no private tab is open, what they kept in memory goes too. `closing`: a window on its way out.
+    func privateTabClosed(in closing: BrowserController? = nil) {
+        if !controllers.contains(where: { $0 !== closing && $0.tabs.contains(where: \.isPrivate) }) { NetworkRoute.dropPrivateStore() }
+    }
     /// Every window's tabs, in window order, and the selected tab of the front window: reopened at the next launch.
     func saveSession() {
         var urls: [String] = [], selected = 0
@@ -1705,8 +1772,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         defaults.set(urls, forKey: "lastTabs")
         defaults.set(selected, forKey: "lastSelected")
     }
+    @objc func checkForUpdates(_ s: Any?) { showSettings(s); Updates.shared.check() }
     @objc func showSettings(_ s: Any?) { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
-    @objc func reportProblem(_ s: Any?) { ReportController.show(page: current?.web.url) }
+    @objc func reportProblem(_ s: Any?) { current?.reportProblem() ?? ReportController.show(page: nil) }
     @objc func showPlugins(_ s: Any?) { if let c = current { c.showPlugins() } else { open([]); current?.showPlugins() } }
     @objc func toggleScreenShare() { ScreenShare.hidden.toggle() }
     @objc func clearHistory() {
@@ -1769,6 +1837,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             return
         }
         controllers.forEach { $0.subtitles.hide() }   // first, before anything else moves
+        if PanicPrefs.closesPrivate { controllers.forEach { $0.closePrivateTabs() } }
         switch PanicPrefs.action {
         case .quit:
             VPN.shared.stop()
@@ -1827,7 +1896,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         typealias B = BrowserController
         panicItem = item("Panic: Pause and Hide", #selector(togglePanic), "", target: self)
         let hideItem = item("Hide from Screen Sharing", #selector(toggleScreenShare), "", target: self)
-        sub(appName, [item("Settings…", #selector(showSettings(_:)), ",", target: self),
+        sub(appName, [item("Check for Updates…", #selector(checkForUpdates(_:)), "", target: self),
+                      item("Settings…", #selector(showSettings(_:)), ",", target: self),
                       item("Plugins…", #selector(showPlugins(_:)), "", target: self),
                       panicItem!,
                       hideItem,
@@ -1839,6 +1909,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                       item("Quit \(appName)", #selector(NSApplication.terminate(_:)), "q")])
         updatePanicItem()
         sub("File", [item("New Tab", #selector(B.newTab), "t"),
+                     item("New Private Tab", #selector(B.newPrivateTab), "n", [.command, .shift]),
                      item("New Window", #selector(newWindow(_:)), "n", target: self),
                      item("Reopen Closed Tab", #selector(B.reopenClosedTab), "t", [.command, .shift]),
                      item("Open Location", #selector(B.focusAddress), "l"),

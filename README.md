@@ -99,6 +99,13 @@ load.
 - **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
   screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
   screen in a way that still shows the window; Linux has no way to do this.
+- **Private tabs.** Ctrl+Shift+N opens one, tinted purple. Its cookies, storage and cache stay in memory and go with
+  the last private tab; it leaves nothing in the history, the restored session or Reopen Closed Tab. It uses the VPN and
+  the ad blocker like any tab. Settings can have the panic key close private tabs for good. Files and bookmarks you
+  save stay; Fast Downloads leaves its downloads to the built-in downloader.
+- **Automatic updates.** When a new version is out, the browser installs it as it opens and comes back with your tabs.
+  If you're already using it, the update waits for the next launch. Every update's signature is checked before it is
+  installed. You can turn this off in Settings.
 - **Tabs, history, downloads and find on page**, with Chrome's shortcuts. Restored tabs load when you first open
   them. A bookmarks or history file that can't be read is set aside as `<name>.corrupt-<date>`, never overwritten.
 - **Changelog:** https://sfwbrowser.vercel.app/changelog.html
@@ -148,6 +155,7 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | Shortcut | Action |
 |---|---|
 | Ctrl+T / Ctrl+Shift+T | New tab / reopen closed tab |
+| Ctrl+Shift+N | New private tab |
 | Ctrl+N | New window |
 | Ctrl+W / Ctrl+Shift+W | Close tab / close window |
 | Ctrl+L, F6 | Address bar |

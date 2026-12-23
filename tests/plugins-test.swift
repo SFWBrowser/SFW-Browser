@@ -278,6 +278,18 @@ check(wait { Downloads.shared.items.last?.state == "Done" } && downloaded("built
 check(!fd.magnet(magnet), "magnet links aren't taken")
 check(!Downloads.shared.rows().contains("class=fd"), "the Downloads page lists no aria2 downloads")
 P.setEnabled(id, true)
+
+// A private tab's download stays with the built-in downloader: aria2.session would have the tab's cookies on the disk.
+check(wait { fd.running }, "on again")
+let hiddenCfg = WKWebViewConfiguration()
+hiddenCfg.websiteDataStore = .nonPersistent()
+let hiddenWeb = WKWebView(frame: .zero, configuration: hiddenCfg)
+let fdBefore = fd.items.count, builtinNow = Downloads.shared.items.count
+var hiddenStarted = false
+hiddenWeb.startDownload(using: URLRequest(url: URL(string: base + "builtin.bin?private")!)) { d in Downloads.shared.track(d); hiddenStarted = true }
+wait { hiddenStarted }
+check(wait { Downloads.shared.items.count == builtinNow + 1 && Downloads.shared.items.last?.state == "Done" } && fd.items.count == fdBefore,
+      "a private tab's download isn't Fast Downloads'")
 check(wait { fd.running }, "on again")
 
 // MARK: toolbar popup

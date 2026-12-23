@@ -285,6 +285,13 @@ const server = http.createServer((req, res) => {
     await pp('document.querySelector("[data-id=fast-downloads] .on").click()');
     ok(await until(async () => aria2Running().length === 1 && await bar('!!document.querySelector(".plug")')), 'switching it on again brings back aria2 and the icon');
 
+    // A private tab's download: not Fast Downloads', whose saved list would put the tab's cookies on the disk.
+    await M('main.wins()[0].newPrivateTab();');
+    await M('main.wins()[0].tab.webContents.downloadURL(arg);', U('/small.bin?private'));
+    ok(await until(() => { const f = path.join(downloads, 'small (1).bin'); return fs.existsSync(f) && fs.statSync(f).size === 300000; }), "a private tab's download goes to the built-in downloader");
+    ok(await M('return !fast.list().downloads.some(d => d.name === "small (1).bin");'), 'and not to Fast Downloads, which is on');
+    await M('main.wins()[0].closePrivateTabs();');
+
     // Hide from screen sharing and recordings: every window, and windows opened later.
     const all = () => M('return BaseWindow.getAllWindows().map(b => b.isContentProtected());');
     ok((await all()).every(p => !p), 'off by default: no window is protected');

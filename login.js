@@ -42,13 +42,19 @@
     const root = host.attachShadow({ mode: 'closed' });
     const r = el.getBoundingClientRect();
     host.style.cssText = `position:fixed;z-index:2147483647;left:${r.left}px;top:${r.bottom + 4}px;`;
-    root.innerHTML = `<style>
+    // No innerHTML, and <style> only where there's nothing else: strict sites (Trusted Types, style-src) refuse them, also from here.
+    const css = `
       div{font:13px -apple-system,system-ui;background:Canvas;color:CanvasText;border:1px solid #8886;border-radius:8px;
           box-shadow:0 6px 20px #0004;padding:4px;min-width:${Math.max(180, r.width)}px;color-scheme:light dark}
       button{display:block;width:100%;text-align:left;font:inherit;color:inherit;background:none;border:0;padding:6px 8px;border-radius:5px;cursor:default}
-      button:hover{background:#8883} small{display:block;opacity:.55;padding:2px 8px 4px}</style>
-      <div><small>Saved logins</small></div>`;
-    const box = root.querySelector('div');
+      button:hover{background:#8883} small{display:block;opacity:.55;padding:2px 8px 4px}`;
+    try {
+      const sheet = new CSSStyleSheet();
+      sheet.replaceSync(css);
+      root.adoptedStyleSheets = [sheet];
+    } catch { root.appendChild(document.createElement('style')).textContent = css; }   // WebKit before 16.4
+    const box = root.appendChild(document.createElement('div'));
+    box.appendChild(document.createElement('small')).textContent = 'Saved logins';
     for (const a of list) {
       const b = document.createElement('button');
       b.textContent = a || '(no username)';

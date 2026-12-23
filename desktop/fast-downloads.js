@@ -146,6 +146,7 @@ function take(item, wc) {
   const url = item.getURLChain().at(-1) || item.getURL();
   // aria2 missing, or not running though nothing holds it (it failed to start): the built-in downloader does it.
   if (!ctx || !/^https?:/i.test(url) || !ctx.helper('aria2c') || (!proc && !ctx.route().hold)) return false;
+  if (wc && !wc.isDestroyed() && !wc.session.isPersistent()) return false;   // a private tab's: the saved list would have its cookies
   const p = ctx.uniquePath(app.getPath('downloads'), item.getFilename() || 'download', f => items.some(d => d.path === f));
   const split = Math.round(ctx.settings().split);
   const d = { id: randomHex(8), name: path.basename(p), path: p, url, added: false, paused: false, torrent: false, started: Date.now(),
