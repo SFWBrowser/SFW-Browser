@@ -1,7 +1,7 @@
 {
   "name": "sfw-browser",
   "productName": "SFW Browser",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "description": "A minimal browser for watching videos in a small window while you work.",
   "main": "main.js",
   "author": "SFW Browser",
@@ -16,7 +16,7 @@
     "electron-builder": "^26.18.0"
   },
   "scripts": {
-    "copy-scripts": "node -e \"for (const f of ['fill.js', 'login.js', 'adskip.js', 'subs.js']) require('fs').cpSync('../' + f, 'inject/' + f); require('fs').cpSync('../icon/icon.png', 'build/icon.png'); for (const f of ['bagel-fat-one.woff2', 'bagel-fat-one-OFL.txt', 'chameleon.png']) require('fs').cpSync('../brand/' + f, 'pages/' + f)\"",
+    "copy-scripts": "node -e \"for (const f of ['fill.js', 'login.js', 'adskip.js', 'subs.js']) require('fs').cpSync('../' + f, 'inject/' + f); require('fs').cpSync('../icon/icon.png', 'build/icon.png'); require('fs').cpSync('../icon/icon.png', 'inject/icon.png'); require('fs').cpSync('../disguises', 'inject/disguises', { recursive: true }); for (const f of ['bagel-fat-one.woff2', 'bagel-fat-one-OFL.txt', 'chameleon.png']) require('fs').cpSync('../brand/' + f, 'pages/' + f)\"",
     "prestart": "npm run copy-scripts",
     "start": "electron .",
     "test": "node --test \"test/*.test.js\"",
@@ -31,7 +31,8 @@
     "test:hardening": "npm run copy-scripts && node test/hardening.e2e.js",
     "test:plugins": "npm run copy-scripts && node test/plugins.e2e.js",
     "test:video": "npm run copy-scripts && node test/video.e2e.js",
-    "test:private": "npm run copy-scripts && node test/private.e2e.js"
+    "test:private": "npm run copy-scripts && node test/private.e2e.js",
+    "test:hiding": "npm run copy-scripts && node test/hiding.e2e.js"
   },
   "build": {
     "appId": "app.sfwb.browser",
@@ -51,6 +52,7 @@
       "fast-downloads.js",
       "video-downloader.js",
       "updates.js",
+      "hiding.js",
       "pages/**",
       "inject/**"
     ],

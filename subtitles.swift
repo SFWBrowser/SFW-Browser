@@ -144,7 +144,7 @@ final class SubtitleOverlay: NSObject, WKScriptMessageHandlerWithReply {
     /// Whether the copy should show now: setting on, window faded, nothing hiding the window.
     var active: Bool {
         guard OpaqueSubtitles.enabled, let c = owner, let w = c.window, !c.tabs.isEmpty else { return false }
-        return w.alphaValue < 0.999 && c.cover == nil && w.isVisible && !w.isMiniaturized
+        return c.wantedAlpha < 0.999 && c.cover == nil && w.isVisible && !w.isMiniaturized
             && (NSApp.delegate as? AppDelegate)?.panicked != true
     }
 

@@ -300,6 +300,8 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
     let chooseFile = NSButton(title: "Choose…", target: nil, action: nil)
     let keepReady = NSButton(checkboxWithTitle: "Keep ready", target: nil, action: nil)
     let closesPrivate = NSButton(checkboxWithTitle: "Close private tabs too (they don't come back)", target: nil, action: nil)
+    let disguisePopup = NSPopUpButton()
+    let disguiseAlways = NSButton(checkboxWithTitle: "All the time, not only after the panic key", target: nil, action: nil)
     let keepNote = NSTextField(labelWithString: "Opens instantly; may use a few MB more memory.")
 
     init() {
@@ -346,6 +348,14 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         restoreNote.font = .systemFont(ofSize: 11)
         restoreNote.textColor = .secondaryLabelColor
 
+        disguisePopup.target = self
+        disguisePopup.action = #selector(disguiseChanged)
+        disguiseAlways.target = self
+        disguiseAlways.action = #selector(disguiseAlwaysChanged)
+        let disguiseNote = NSTextField(wrappingLabelWithString: "Changes the Dock icon, the name shown there and the window's title. The menu bar keeps the browser's name.")
+        disguiseNote.font = .systemFont(ofSize: 11)
+        disguiseNote.textColor = .secondaryLabelColor
+
         let keyRow = NSStackView(views: [keyPopup, record])
         let coverRow = NSStackView(views: [coverPopup, siteField, fileLabel, chooseFile])
         let keepRow = NSStackView(views: [keepReady, keepNote])
@@ -360,10 +370,14 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         actions.spacing = 6
         let grid = NSGridView(views: [[NSTextField(labelWithString: "Panic key:"), keyRow],
                                       [NSGridCell.emptyContentView, freeNote],
-                                      [NSTextField(labelWithString: "When pressed:"), actions]])
+                                      [NSTextField(labelWithString: "When pressed:"), actions],
+                                      [NSTextField(labelWithString: "Disguise as:"), disguisePopup],
+                                      [NSGridCell.emptyContentView, disguiseAlways],
+                                      [NSGridCell.emptyContentView, disguiseNote]])
         grid.column(at: 0).xPlacement = .trailing
         grid.column(at: 0).width = PanicSettingsView.labelWidth
         grid.row(at: 2).topPadding = 6
+        grid.row(at: 3).topPadding = 6
         grid.rowSpacing = 6
         grid.translatesAutoresizingMaskIntoConstraints = false
         addSubview(grid)
@@ -373,9 +387,11 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
             siteField.widthAnchor.constraint(equalToConstant: 200),
             fileLabel.widthAnchor.constraint(lessThanOrEqualToConstant: 200),
             restoreNote.widthAnchor.constraint(equalToConstant: 360),
+            disguiseNote.widthAnchor.constraint(equalToConstant: 360),
         ])
         loadShortcuts()
         loadAction()
+        loadDisguise()
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -435,6 +451,32 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
     }
 
     // MARK: action
+    func loadDisguise() {
+        disguisePopup.removeAllItems()
+        for (id, name) in [("", "No disguise")] + Disguise.builtIn + (Disguise.customName.isEmpty ? [] : [("custom", Disguise.customName)]) + [("choose", "Choose a picture…")] {
+            let i = NSMenuItem(title: name, action: nil, keyEquivalent: "")
+            i.representedObject = id
+            if let m = Disguise.image(id)?.copy() as? NSImage { m.size = NSSize(width: 18, height: 18); i.image = m }
+            disguisePopup.menu?.addItem(i)
+            if id == Disguise.choice { disguisePopup.select(i) }
+        }
+        disguiseAlways.state = Disguise.always ? .on : .off
+        disguiseAlways.isEnabled = !Disguise.choice.isEmpty
+        Disguise.apply(panicked: (NSApp.delegate as? AppDelegate)?.panicked == true)
+    }
+    @objc func disguiseChanged() {
+        let id = disguisePopup.selectedItem?.representedObject as? String ?? ""
+        if id == "choose" { chooseDisguise() } else { Disguise.choice = id }
+        loadDisguise()
+    }
+    @objc func disguiseAlwaysChanged() { Disguise.always = disguiseAlways.state == .on; loadDisguise() }
+    private func chooseDisguise() {
+        let p = NSOpenPanel()
+        p.allowedContentTypes = [.image]
+        p.message = "Choose the picture to show in the Dock. Its file name becomes the app's name there."
+        guard p.runModal() == .OK, let u = p.url else { return }
+        if Disguise.setCustom(u) { Disguise.choice = "custom" } else { NSSound.beep() }
+    }
     @objc func closesPrivateChanged() { PanicPrefs.closesPrivate = closesPrivate.state == .on }
     func loadAction() {
         closesPrivate.state = PanicPrefs.closesPrivate ? .on : .off
@@ -514,6 +556,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     let minPopup = NSPopUpButton()
     let subsBox = NSButton(checkboxWithTitle: "Keep subtitles* opaque", target: nil, action: nil)
     let shareBox = NSButton(checkboxWithTitle: "Hide from screen sharing and recordings", target: nil, action: nil)
+    let soundBox = NSButton(checkboxWithTitle: "Pause when the sound output changes", target: nil, action: nil)
     let panic = PanicSettingsView()
     let adBox = NSButton(checkboxWithTitle: "Block ads, trackers and ad pop-ups", target: nil, action: nil)
     let adStatus = NSTextField(labelWithString: "")
@@ -547,6 +590,11 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
             + ScreenShare.note)
         shareNote.font = .systemFont(ofSize: 11)
         shareNote.textColor = .secondaryLabelColor
+        soundBox.target = self
+        soundBox.action = #selector(soundToggled)
+        let soundNote = NSTextField(wrappingLabelWithString: "When headphones are unplugged or another speaker takes over, videos and music stop instead of carrying on out loud.")
+        soundNote.font = .systemFont(ofSize: 11)
+        soundNote.textColor = .secondaryLabelColor
         updateBox.target = self
         updateBox.action = #selector(updateToggled)
         updateButton.target = self
@@ -559,6 +607,8 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
                                          [NSGridCell.emptyContentView, subsNote],
                                          [NSTextField(labelWithString: "Screen sharing:"), shareBox],
                                          [NSGridCell.emptyContentView, shareNote],
+                                         [NSTextField(labelWithString: "Sound:"), soundBox],
+                                         [NSGridCell.emptyContentView, soundNote],
                                          [NSTextField(labelWithString: "Plugins:"),
                                           NSButton(title: "Plugins…", target: self, action: #selector(openPlugins))],
                                          [NSTextField(labelWithString: "Bookmarks:"),
@@ -573,6 +623,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         opacity.rowSpacing = 6
         opacity.row(at: 4).topPadding = 6
         opacity.row(at: 6).topPadding = 6
+        opacity.row(at: 8).topPadding = 6
 
         adBox.target = self
         adBox.action = #selector(adToggled)
@@ -659,6 +710,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
             hint.widthAnchor.constraint(equalToConstant: 300),
             subsNote.widthAnchor.constraint(equalToConstant: 420),
             shareNote.widthAnchor.constraint(equalToConstant: 420),
+            soundNote.widthAnchor.constraint(equalToConstant: 420),
             updateStatus.widthAnchor.constraint(equalToConstant: 420),
             head.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -40),
             adNote.widthAnchor.constraint(equalToConstant: 500),
@@ -685,6 +737,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
         minPopup.selectItem(withTag: Int((minOpacity * 100).rounded()))
         subsBox.state = OpaqueSubtitles.enabled ? .on : .off
         shareBox.state = ScreenShare.hidden ? .on : .off
+        soundBox.state = SoundOutput.pauses ? .on : .off
         updateBox.state = Updates.automatic ? .on : .off
         updateStatus.stringValue = Updates.shared.status
         updateButton.title = Updates.waiting == nil ? "Check Now" : "Restart and Update"
@@ -715,6 +768,7 @@ final class SettingsController: NSWindowController, NSWindowDelegate {
     @objc func minChanged() { minOpacity = Double(minPopup.selectedTag()) / 100 }
     @objc func subsToggled() { OpaqueSubtitles.enabled = subsBox.state == .on }
     @objc func shareToggled() { ScreenShare.hidden = shareBox.state == .on }
+    @objc func soundToggled() { SoundOutput.pauses = soundBox.state == .on }
     @objc func openPlugins() { (NSApp.delegate as? AppDelegate)?.showPlugins(nil) }
     func windowWillClose(_ n: Notification) { panic.siteChanged() }
     override func showWindow(_ sender: Any?) {
@@ -826,7 +880,17 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     var star: NSButton!
     var bookmarkPopover: NSPopover?
     var bookmarkFromStar = false
-    let slider = NSSlider(value: 1, minValue: 0.5, maxValue: 1, target: nil, action: nil)
+    /// The window's own opacity; under the pointer it can have another one (HoverOpacity).
+    var baseOpacity = 1.0
+    var pointerOver = false
+    /// Which of the two the opacity panel shows while it's open, wherever the pointer is.
+    var previewHover: Bool?
+    var fadeTimer: Timer?
+    var pinned = defaults.bool(forKey: "onTop")
+    /// Clicks go through to the app behind. Never on at launch.
+    private(set) var clickThrough = false
+    lazy var throughButton = ThroughButton(target: self, action: #selector(toggleOpacity(_:)))
+    lazy var opacityPanel = OpacityPanel(owner: self)
     let popover = NSPopover()
     lazy var shieldPopover: NSPopover = {
         let p = NSPopover()
@@ -837,6 +901,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         return p
     }()
     var pinButton: NSButton!
+    var opacityButton: NSButton!
     var shieldButton: NSButton!
     let pluginBar = PluginBar()
     let findBar = DragView()
@@ -879,9 +944,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
             return nil
         }
 
-        slider.minValue = minOpacity
         setOpacity(defaults.object(forKey: "opacity") as? Double ?? 1)
-        w.level = defaults.bool(forKey: "onTop") ? .floating : .normal
+        applyLevel()
         updatePin()
         NotificationCenter.default.addObserver(self, selector: #selector(refreshDownloads), name: .sfwbDownloads, object: nil)
         NotificationCenter.default.addObserver(self, selector: #selector(applyMinOpacity), name: .sfwbMinOpacity, object: nil)
@@ -1041,7 +1105,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
             row.forEach(tabRow.addArrangedSubview)
         }
         for (i, t) in views.enumerated() { t.selected = i == current; t.title = tabTitle(tabs[i]) }
-        window?.title = appName   // never the page's title: the Dock, Mission Control and the Window menu show it
+        window?.title = Disguise.title   // never the page's title: the Dock, Mission Control and the Window menu show it
         (NSApp.delegate as? AppDelegate)?.saveSession()
     }
 
@@ -1094,6 +1158,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         barHeightConstraint.constant = barHeight
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleClickThrough) { item.state = clickThrough ? .on : .off }
         if item.action == #selector(toggleBookmarksBar) { item.title = BookmarkBar.shown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar" }
         return true
     }
@@ -1226,6 +1291,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
 
         pinButton = button("pin", "Keep on top", #selector(togglePin))
         shieldButton = button("shield.lefthalf.filled", "Ad blocker, VPN and DNS", #selector(toggleShield(_:)))
+        opacityButton = button("circle.lefthalf.filled", "Opacity and letting clicks through", #selector(toggleOpacity(_:)))
         let tools = NSStackView(views: [button("xmark", "Close window", #selector(closeWindow)),
                                         button("chevron.left", "Back", #selector(back)),
                                         button("chevron.right", "Forward", #selector(forward)),
@@ -1234,7 +1300,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                                         button("arrow.up.left.and.arrow.down.right", "Fill window with video (⇧⌘F)", #selector(toggleFill)),
                                         shieldButton,
                                         pluginBar,
-                                        button("circle.lefthalf.filled", "Opacity", #selector(toggleOpacity(_:))),
+                                        opacityButton,
                                         pinButton])
         tools.spacing = 6
         let rows = NSStackView(views: [tabRow, tools, bookmarkBar])
@@ -1254,21 +1320,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         ])
         bookmarkBar.isHidden = !BookmarkBar.shown
 
-        slider.target = self
-        slider.action = #selector(opacityChanged)
-        slider.isContinuous = true
-        slider.setAccessibilityLabel("Window opacity")
-        slider.translatesAutoresizingMaskIntoConstraints = false
-        let vc = NSViewController()
-        let box = NSView(frame: NSRect(x: 0, y: 0, width: 220, height: 36))
-        box.addSubview(slider)
-        NSLayoutConstraint.activate([
-            slider.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 12),
-            slider.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -12),
-            slider.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-        ])
-        vc.view = box
-        popover.contentViewController = vc
+        popover.contentViewController = opacityPanel
+        popover.delegate = self
         popover.behavior = .transient
     }
 
@@ -1359,13 +1412,26 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         } else if !want {
             hoverTimer?.invalidate()
             hoverTimer = nil
+            setPointerOver(false)
         }
     }
     func windowDidChangeOcclusionState(_ n: Notification) { updatePointerPoll() }
     func pollPointer() {
         guard cover == nil, let w = window, w.isVisible, let v = w.contentView else { return }
         let p = w.mouseLocationOutsideOfEventStream
-        if v.bounds.contains(p) && w.screen != nil { mouseMovedTo(p) } else { scheduleHide() }
+        let inside = v.bounds.contains(p) && w.screen != nil
+        if HoverOpacity.on { setPointerOver(inside && !clickThrough && frontAtPointer) }
+        if inside && !clickThrough { mouseMovedTo(p) } else { scheduleHide() }
+    }
+    /// Whether the topmost window under the pointer is one of the browser's: another app's window may cover this one.
+    var frontAtPointer: Bool {
+        let n = NSWindow.windowNumber(at: NSEvent.mouseLocation, belowWindowWithWindowNumber: 0)
+        return NSApp.windows.contains { $0.windowNumber == n }
+    }
+    func setPointerOver(_ over: Bool) {
+        guard over != pointerOver else { return }
+        pointerOver = over
+        applyAlpha(fade: true)
     }
     func mouseMovedTo(_ p: NSPoint) {
         guard let h = window?.contentView?.bounds.height else { return }
@@ -1425,6 +1491,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         shieldPopover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
     var shieldClosedAt = Date.distantPast
+    var opacityClosedAt = Date.distantPast
     var bookmarkClosedAt = Date.distantPast
     func popoverWillClose(_ n: Notification) {
         guard let p = n.object as? NSPopover, p === bookmarkPopover else { return }
@@ -1433,6 +1500,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     }
     func popoverDidClose(_ n: Notification) {
         if (n.object as? NSPopover) === shieldPopover { shieldClosedAt = Date() }
+        if (n.object as? NSPopover) === popover { opacityClosedAt = Date(); previewHover = nil; applyAlpha(fade: true); scheduleHide() }
         if (n.object as? NSPopover) === bookmarkPopover { bookmarkClosedAt = Date(); bookmarkPopover = nil; scheduleHide() }
     }
     /// Panic: every popover anchored in the bar closes at once, with no animation.
@@ -1486,26 +1554,83 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     @objc func toggleFill() { web.evaluateJavaScript("window.__sfwbToggle && window.__sfwbToggle()") }
     @objc func closeWindow() { window?.performClose(nil) }
     @objc func toggleOpacity(_ sender: NSButton) {
-        if popover.isShown { popover.performClose(nil) } else { popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY) }
+        // As with the shield: the click that lands here may just have closed the panel.
+        if popover.isShown { popover.performClose(nil); return }
+        if Date().timeIntervalSince(opacityClosedAt) < 0.3 { return }
+        opacityPanel.refresh()
+        popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .maxY)
     }
-    @objc func opacityChanged() { setOpacity(slider.doubleValue) }
     func setOpacity(_ v: Double) {
-        let v = min(1, max(minOpacity, v))
-        window?.alphaValue = CGFloat(v)
-        slider.doubleValue = v
-        defaults.set(v, forKey: "opacity")
+        baseOpacity = min(1, max(minOpacity, v))
+        defaults.set(baseOpacity, forKey: "opacity")
+        opacityPanel.refresh()
+        applyAlpha()
+    }
+    /// The opacity the window should have now.
+    var wantedAlpha: Double {
+        if cover != nil { return 1 }
+        return HoverOpacity.on && (previewHover ?? pointerOver) ? HoverOpacity.value : baseOpacity
+    }
+    func applyAlpha(fade: Bool = false) {
+        fadeTimer?.invalidate()
+        guard let w = window else { return }
+        let to = CGFloat(wantedAlpha), from = w.alphaValue
+        if fade && abs(to - from) > 0.01 && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            let start = Date()
+            let t = Timer(timeInterval: 1 / 60, repeats: true) { [weak w] t in
+                let k = min(1, Date().timeIntervalSince(start) / 0.15)
+                w?.alphaValue = k == 1 ? to : from + (to - from) * CGFloat(k)
+                if k == 1 { t.invalidate() }
+            }
+            RunLoop.main.add(t, forMode: .common)
+            fadeTimer = t
+        } else { w.alphaValue = to }
         updateSubtitles()
     }
     @objc func updateSubtitles() { if !tabs.isEmpty { subtitles.update() } }
     @objc func applyMinOpacity() {
-        slider.minValue = minOpacity
-        setOpacity(Double(window?.alphaValue ?? 1))
+        setOpacity(baseOpacity)
     }
+
+    // MARK: clicks go through
+    @objc func toggleClickThrough() { setClickThrough(!clickThrough) }
+    func setClickThrough(_ on: Bool) {
+        // In full screen there's nothing behind to click.
+        if on && window?.styleMask.contains(.fullScreen) == true { NSSound.beep(); opacityPanel.refresh(); return }
+        guard on != clickThrough else { return }
+        clickThrough = on
+        applyClickThrough()
+        opacityPanel.refresh()
+        if on {
+            if !findBar.isHidden { closeFind() }
+            setPointerOver(false)
+        } else { showBar() }
+        // The open panel moves over to the button that can be clicked now.
+        if popover.isShown { let b = on ? throughButton.button : opacityButton!; popover.show(relativeTo: b.bounds, of: b, preferredEdge: .maxY) }
+        if on { bar.alphaValue = 0; bar.isHidden = true }
+    }
+    /// Not while the panic page covers the window (it's there to be used), nor while panic hides it.
+    func applyClickThrough() {
+        guard let w = window else { return }
+        let panicked = (NSApp.delegate as? AppDelegate)?.panicked == true
+        let on = clickThrough && cover == nil && !panicked
+        if w.ignoresMouseEvents != on { w.ignoresMouseEvents = on }
+        applyLevel()
+        guard on, w.isVisible, !w.isMiniaturized else { throughButton.hide(); return }
+        w.contentView?.layoutSubtreeIfNeeded()
+        let r = w.convertToScreen(opacityButton.convert(opacityButton.bounds, to: nil))
+        throughButton.show(over: w, at: NSPoint(x: r.midX, y: r.midY))
+    }
+    /// On top when pinned, and while clicks go through: a click on the app behind would bring it over the window.
+    func applyLevel() {
+        let l: NSWindow.Level = pinned || (clickThrough && cover == nil) ? .floating : .normal
+        if window?.level != l { window?.level = l }
+    }
+    func windowDidResize(_ n: Notification) { if clickThrough { applyClickThrough() } }
     // MARK: panic cover
     var cover: WKWebView?
     var readyCover: WKWebView?
     var readyTarget: URL?   // what readyCover was asked to load; its url may differ after redirects
-    var alphaBeforeCover: CGFloat = 1
     func makeCover(_ url: URL) -> WKWebView {
         let v = WKWebView(frame: .zero)
         v.customUserAgent = safariUA
@@ -1541,8 +1666,8 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         cover = v
         updatePointerPoll()
         subtitles.update()
-        alphaBeforeCover = window?.alphaValue ?? 1
-        window?.alphaValue = 1
+        applyAlpha()
+        applyClickThrough()
         bar.isHidden = true
         findBar.isHidden = true
         window?.makeFirstResponder(v)
@@ -1552,22 +1677,23 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         if v === readyCover { v.isHidden = true } else { v.removeFromSuperview() }
         cover = nil
         updatePointerPoll()
-        window?.alphaValue = alphaBeforeCover
+        applyAlpha()
+        applyClickThrough()
         subtitles.update()
         window?.makeFirstResponder(web)
     }
-    @objc func opacityUp() { setOpacity(slider.doubleValue + 0.1) }
-    @objc func opacityDown() { setOpacity(slider.doubleValue - 0.1) }
+    @objc func opacityUp() { setOpacity(baseOpacity + 0.1) }
+    @objc func opacityDown() { setOpacity(baseOpacity - 0.1) }
     func updatePin() {
-        let on = window?.level == .floating
+        let on = pinned
         pinButton.image = NSImage(systemSymbolName: on ? "pin.fill" : "pin", accessibilityDescription: on ? "On top" : "Keep on top")
         pinButton.toolTip = on ? "Stop keeping on top" : "Keep on top"
     }
     @objc func togglePin() {
-        let on = window?.level != .floating
-        window?.level = on ? .floating : .normal
+        pinned.toggle()
+        applyLevel()
         updatePin()
-        defaults.set(on, forKey: "onTop")
+        defaults.set(pinned, forKey: "onTop")
     }
 
     // MARK: web delegates
@@ -1663,12 +1789,14 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
 
     // The opaque subtitle copy goes the moment the window does, and comes back with it.
     func windowWillMiniaturize(_ n: Notification) { subtitles.hide() }
-    func windowDidDeminiaturize(_ n: Notification) { subtitles.update() }
-    func windowDidEnterFullScreen(_ n: Notification) { subtitles.update() }
+    func windowDidDeminiaturize(_ n: Notification) { subtitles.update(); applyClickThrough() }
+    func windowDidEnterFullScreen(_ n: Notification) { subtitles.update(); setClickThrough(false) }
     func windowDidExitFullScreen(_ n: Notification) { subtitles.update() }
 
     func windowWillClose(_ n: Notification) {
         subtitles.hide()
+        throughButton.hide()
+        fadeTimer?.invalidate()
         hoverTimer?.invalidate()
         hoverTimer = nil
         if let m = clickMonitor { NSEvent.removeMonitor(m) }
@@ -1688,7 +1816,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
 final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     var controllers: [BrowserController] = []
     var closedTabs: [URL] = []
-    var panicked = false { didSet { updatePanicItem() } }
+    var panicked = false { didSet { updatePanicItem(); Disguise.apply(panicked: panicked) } }
     var hiddenByPanic: [NSWindow] = []
     var minimizedByPanic: [NSWindow] = []
     var panicItem: NSMenuItem?
@@ -1706,6 +1834,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         if controllers.isEmpty && Updates.installAtLaunch() { exit(0) }
         buildMenu()
         installExtraKeys()
+        Disguise.apply(panicked: false)
+        SoundOutput.shared.start { [weak self] in self?.controllers.forEach { c in c.tabs.forEach { $0.pauseAllMediaPlayback(completionHandler: nil) } } }
         PanicHotkey.action = { [weak self] in self?.togglePanic() }
         PanicHotkey.installHandler()
         NotificationCenter.default.addObserver(self, selector: #selector(updatePanicItem), name: .sfwbPanicPrefs, object: nil)
@@ -1833,10 +1963,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             hiddenByPanic.forEach { $0.orderFront(nil) }
             hiddenByPanic = []
             NSApp.activate(ignoringOtherApps: true)
-            controllers.forEach { $0.updateSubtitles() }
+            controllers.forEach { $0.updateSubtitles(); $0.applyClickThrough() }
             return
         }
-        controllers.forEach { $0.subtitles.hide() }   // first, before anything else moves
+        controllers.forEach { $0.subtitles.hide(); $0.throughButton.hide() }   // first, before anything else moves
         if PanicPrefs.closesPrivate { controllers.forEach { $0.closePrivateTabs() } }
         switch PanicPrefs.action {
         case .quit:
@@ -1942,6 +2072,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                      .separator(),
                      item("More Opaque", #selector(B.opacityUp), up, [.command, .option]),
                      item("More Transparent", #selector(B.opacityDown), down, [.command, .option]),
+                     item("Let Clicks Through", #selector(B.toggleClickThrough), ""),
                      item("Keep on Top", #selector(B.togglePin), "t", [.command, .option])])
         let oldManagerKey = item("Bookmark Manager", #selector(B.showBookmarks), "o", [.command, .shift])
         oldManagerKey.isHidden = true

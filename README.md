@@ -52,6 +52,10 @@ load.
 - **Subtitles stay readable.** With "Keep subtitles opaque" on, the subtitles a site draws over its video stay fully
   opaque while the rest of the window fades (YouTube, Video.js, JW Player, Plyr, ArtPlayer, WebVTT tracks and most
   other players). Subtitles burned into the picture fade with it.
+- **Another opacity under the pointer.** In the opacity panel: keep the window faint, and clearer (as much as you
+  choose) while the pointer is over it.
+- **Let clicks through.** Also in the opacity panel: clicks and scrolling go to the app behind while the window stays on
+  top. Only the opacity button stays clickable, so you can turn it off. It's never on when the browser starts.
 - **Keep on top.** The pin keeps the window above every other window.
 - **Panic key.** A global shortcut (⌥⇧Z on macOS, Alt+Shift+Z on Windows and Linux by default) that works while
   another app is in front. Pick what it does: pause and mute, then minimize; pause, mute and cover the window with
@@ -60,6 +64,11 @@ load.
   on screen comes back, and only the videos that were playing play again. If the system or another app takes the
   key, the browser says so. On macOS, hiding to the Dock first shrinks the window to a single point, so the Dock's
   animation shows nothing of the page.
+- **Disguise.** Settings › Panic key: another icon and name in the Dock (the taskbar on Windows) once the panic key is
+  pressed, or all the time. Notes, Spreadsheet, Calculator and Calendar are built in, or choose a picture of your own.
+  The menu bar on a Mac keeps the browser's name, and some Linux desktops keep the browser's icon.
+- **Pauses when the sound output changes.** Headphones unplugged or another speaker takes over: what plays stops instead
+  of carrying on out loud. On by default, in Settings.
 - **Fill window with video.** A site's fullscreen button fills the browser window instead of the screen. The
   site's own controls and subtitles come along; the rest of the page is hidden.
 - **Built-in VPN, free and without an account.** On by default: the browser's traffic, and only the browser's,

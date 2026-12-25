@@ -25,10 +25,11 @@ const server = http.createServer((q, r) => {
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const U = p => `http://127.0.0.1:${server.address().port}${p}`;
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-private-'));
+  const noHelpers = fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-nohelpers-'));
   const file = n => { try { return fs.readFileSync(path.join(userData, n), 'utf8'); } catch { return ''; } };
   fs.writeFileSync(path.join(userData, 'settings.json'), JSON.stringify({ importOffered: true, panicSetUp: true, vpn: 'off', dns: 'system', adblock: true, panicAction: 'cover', coverKind: 'site', coverSite: U('/cover') }));
   const app = await _electron.launch({ executablePath: require(path.join(DIR, 'node_modules', 'electron')), args: [DIR, U('/set?normal')],
-    env: localEnv(userData, { SFWB_HELPERS: fs.mkdtempSync(path.join(os.tmpdir(), 'sfwb-nohelpers-')), SFWB_LISTS: U('/list.txt') }) });
+    env: localEnv(userData, { SFWB_HELPERS: noHelpers, SFWB_LISTS: U('/list.txt') }) });
   let said = '', over = false;
   app.process().stderr.on('data', d => { said = (said + d).slice(-3000); });
   app.process().on('exit', (code, signal) => { if (!over) ok(false, `the browser died: ${code ?? signal}\n${said}`); });
@@ -85,6 +86,7 @@ const server = http.createServer((q, r) => {
   const kept = file('history.json') + file('settings.json');
   ok(kept.includes('/set?normal') && !/\/secret|\/popup|hidden|leak/.test(kept), 'nothing of theirs in the history or the saved session');
   server.close();
+  for (const d of [userData, noHelpers]) fs.rmSync(d, { recursive: true, force: true });
   console.log(fails ? `${fails} failed` : 'all passed');
   process.exit(fails ? 1 : 0);
 })();

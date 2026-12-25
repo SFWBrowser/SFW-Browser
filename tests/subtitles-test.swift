@@ -5,7 +5,7 @@ import WebKit
 
 // Stand-ins for what subtitles.swift uses from main.swift.
 let defaults = UserDefaults(suiteName: "sfwb-subtitles-test")!
-final class BrowserController { var window: NSWindow?; var tabs: [WKWebView] = []; var web: WKWebView { tabs[0] }; var cover: WKWebView? }
+final class BrowserController { var window: NSWindow?; var tabs: [WKWebView] = []; var web: WKWebView { tabs[0] }; var cover: WKWebView?; var wantedAlpha = 0.5 }
 final class AppDelegate: NSObject, NSApplicationDelegate { var panicked = false }
 
 var failures = 0

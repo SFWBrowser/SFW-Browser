@@ -12,6 +12,7 @@ const adblock = require('./adblock');
 const vpn = require('./vpn');
 const plugins = require('./plugins');
 const updates = require('./updates');
+const hiding = require('./hiding');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
 if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
@@ -62,7 +63,7 @@ const BLANK = 'data:text/html,<body style="background:%23000">';
 if (process.platform === 'linux') app.commandLine.appendSwitch('ozone-platform', 'x11');
 // No media session: the system's media controls (the Windows media flyout, MPRIS on Linux) would show the playing
 // video's title and artwork, and keep showing them after panic.
-app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService');
+app.commandLine.appendSwitch('disable-features', 'HardwareMediaKeyHandling,MediaSessionService,MediaDevicesSystemMonitorCaching');   // the last: a fresh list of sound outputs each time (hiding.js)
 // WebRTC would otherwise send UDP around the VPN and show sites the real address.
 app.on('web-contents-created', (_e, wc) => wc.setWebRTCIPHandlingPolicy('disable_non_proxied_udp'));
 // Sites get no camera, microphone, location, notifications, clipboard reading and so on, and no prompts for them; only
@@ -73,7 +74,8 @@ function guardPermissions(s) {
     if (permission === 'openExternal' && /^magnet:/i.test(details.externalURL || '')) plugins.official('fast-downloads')?.magnet(details.externalURL);
     cb(lib.permissionAllowed(permission, details));
   });
-  s.setPermissionCheckHandler((_wc, permission) => lib.permissionAllowed(permission));
+  // The toolbar's own page may read the names of the sound outputs (hiding.js); no page can use a microphone or camera.
+  s.setPermissionCheckHandler((_wc, permission, origin) => lib.permissionAllowed(permission) || (permission === 'media' && /^sfwb:\/\/bar\/?$/.test(origin || '')));
 }
 app.on('session-created', guardPermissions);
 const script = name => fs.readFileSync(path.join(__dirname, 'inject', name), 'utf8');
@@ -290,6 +292,10 @@ class Win {
     const bounds = lastWin && wins.size ? { ...lastWin.win.getBounds(), x: lastWin.win.getBounds().x + 24, y: lastWin.win.getBounds().y + 24 } : savedBounds();
     this.win = new BaseWindow({ ...bounds, ...OFFSCREEN, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
     this.win.setContentProtection(!!S.hideFromCapture);
+    this.pinned = !!S.onTop;
+    this.clickThrough = this.ignoring = false;   // never on at launch; ignoring: whether the window lets clicks through now
+    this.pointerOver = false;
+    this.previewHover = null;   // which opacity the open panel shows, wherever the pointer is
     this.tabs = [];
     this.current = 0;
     this.barShown = false;
@@ -309,19 +315,20 @@ class Win {
     this.select(sel);
 
     this.setOpacity(S.opacity ?? 1);
-    this.win.setAlwaysOnTop(!!S.onTop, 'floating');
+    this.applyTop();
     this.win.on('resize', () => this.layout());
+    this.win.on('enter-full-screen', () => this.setThrough(false));
     const saveBounds = () => { if (!this.win.isFullScreen() && !this.win.isMinimized() && !this.win.isMaximized()) { S.bounds = this.win.getBounds(); dirty('settings'); } };
     this.win.on('resized', saveBounds);
     this.win.on('moved', saveBounds);
     this.win.on('focus', () => { lastWin = this; });
     // Restoring a window that panic minimized brings everything back, as the shortcut would.
-    this.win.on('restore', () => { if (panicked) togglePanic(); else this.updateSubs(); });
+    this.win.on('restore', () => { if (panicked) togglePanic(); else { this.updateSubs(); this.applyThrough(); } });
     // The opaque subtitle copy goes the moment the window does, and comes back with it.
-    this.win.on('minimize', () => this.hideSubs());
-    this.win.on('hide', () => this.hideSubs());
-    this.win.on('show', () => this.updateSubs());
-    this.win.on('move', () => this.layoutSubs());
+    this.win.on('minimize', () => { this.hideSubs(); this.hideThrough(); });
+    this.win.on('hide', () => { this.hideSubs(); this.hideThrough(); });
+    this.win.on('show', () => { this.updateSubs(); this.applyThrough(); });
+    this.win.on('move', () => { this.layoutSubs(); this.layoutThrough(); });
     this.win.on('close', () => this.saveSession(true));
     this.win.on('closed', () => this.closed());
     // Windows: a right-click on the toolbar's drag area shows the tab bar menu, not the system one.
@@ -332,6 +339,7 @@ class Win {
     lastWin = this;
     this.prepareCover();
     this.layout();
+    hiding.apply(S, wins, panicked, this);
     this.win.show();
   }
 
@@ -348,6 +356,7 @@ class Win {
     this.cover?.setBounds(full);
     this.readyCover?.setBounds(full);
     this.layoutSubs();
+    this.layoutThrough();
   }
 
   // MARK: tabs
@@ -475,10 +484,11 @@ class Win {
       url: url === 'about:blank' ? '' : url,
       shield: { on, site, vpnDown: vpn.down(), tip: (vpn.down() ? "The VPN isn't connected: pages wait until it is. " : '') + (!enabled ? 'The ad blocker is off.' : on ? `Blocking ads${site ? ' on ' + site : ''}.`
         : `Ads are allowed on ${site || 'this site'}.`) + ' Click for the ad blocker, VPN and DNS.' },
-      opacity: this.win.getOpacity(), minOpacity: S.minOpacity ?? 0.5, onTop: this.win.isAlwaysOnTop(),
+      onTop: this.pinned,
       bookmarksBar: barShown(), canBookmark: webURL(url), bookmarked: !!bookmarkFor(url),
       plugins: plugins.toolbar(), hideFromCapture: !!S.hideFromCapture,
     });
+    this.pushOpacity();
     this.pushTabs();
   }
 
@@ -590,22 +600,108 @@ class Win {
   }
 
   setOpacity(v) {
-    v = Math.min(1, Math.max(S.minOpacity ?? 0.5, v));
-    this.win.setOpacity(v);   // no effect on Linux
-    S.opacity = v;
+    if (!Number.isFinite(v)) return;
+    this.baseOpacity = S.opacity = Math.min(1, Math.max(S.minOpacity ?? 0.5, v));
     dirty('settings');
-    this.updateSubs();
+    this.applyOpacity();
+  }
+  /** The opacity the window should have now: its own, or the one under the pointer. */
+  get wantedOpacity() {
+    if (this.cover) return 1;
+    return S.hoverOn && (this.previewHover ?? this.pointerOver) ? Math.max(S.minOpacity ?? 0.5, S.hoverOpacity ?? 1) : this.baseOpacity;
+  }
+  applyOpacity(fade = false) {
+    clearInterval(this.fade);
+    const to = this.wantedOpacity, from = this.win.getOpacity();
+    if (fade && Math.abs(to - from) > 0.01) {
+      let n = 0;
+      this.fade = setInterval(() => { if (++n === 8) clearInterval(this.fade); this.win.setOpacity(from + (to - from) * n / 8); }, 18);
+    } else this.win.setOpacity(to);   // no effect on Linux
+    if (this.tab) this.updateSubs();
+  }
+  setPointerOver(over) {
+    if (over === this.pointerOver) return;
+    this.pointerOver = over;
+    this.applyOpacity(true);
+  }
+  /** What the opacity panel shows, in the toolbar and in the window that stays while clicks go through. */
+  pushOpacity() {
+    const s = { opacity: this.baseOpacity, minOpacity: S.minOpacity ?? 0.5, hoverOn: !!S.hoverOn, hover: Math.max(S.minOpacity ?? 0.5, S.hoverOpacity ?? 1),
+      through: this.clickThrough, canFade: process.platform !== 'linux' };
+    for (const wc of [this.bar.webContents, this.through?.webContents]) if (wc && !wc.isDestroyed()) wc.send('sfwb:opacity', s);
+  }
+
+  // MARK: clicks go through the window to the app behind. The opacity button stays, as a small window of its own over it
+  // (pages/through.html): the only part that takes clicks, so that this can be turned off.
+  setThrough(on) {
+    if (on && this.win.isFullScreen()) { shell.beep(); on = false; }   // nothing behind to click
+    if (on === this.clickThrough) { this.pushOpacity(); return; }
+    this.clickThrough = on;
+    this.throughIsOpen = on;   // the panel stays open, moving to the button that can be clicked now
+    if (on) {
+      this.closeFind();
+      this.bar.webContents.send('sfwb:pageClick');
+      this.barBusy = false;
+      this.hideBar();
+      this.setPointerOver(false);
+    } else {
+      this.showBar();
+      this.bar.webContents.send('sfwb:openOpacity');
+    }
+    this.applyThrough();
+    if (on) this.throughReady.then(() => this.clickThrough && this.through.webContents.send('sfwb:throughOpen', true)).catch(() => {});
+    this.pushOpacity();
+  }
+  /** Not while the panic page covers the window (it's there to be used), nor while panic hides it. */
+  applyThrough() {
+    const on = this.clickThrough && !this.cover && !panicked;
+    if (on !== this.ignoring) { this.ignoring = on; this.win.setIgnoreMouseEvents(on); this.applyOpacity(); }
+    this.applyTop();
+    if (!on || !this.win.isVisible() || this.win.isMinimized()) { this.hideThrough(); return; }
+    if (!this.through || this.through.isDestroyed()) {
+      this.through = new BrowserWindow({ ...OFFSCREEN, width: 30, height: 30, parent: this.win, show: false, frame: false, transparent: true, backgroundColor: '#00000000',
+        focusable: false, skipTaskbar: true, hasShadow: false, resizable: false, movable: false, minimizable: false, maximizable: false,
+        fullscreenable: false, title: 'Opacity', webPreferences: { preload: PRELOAD, sandbox: true } });
+      owner.set(this.through.webContents, this);
+      this.throughReady = this.through.webContents.loadURL('sfwb://through');
+    }
+    this.layoutThrough();
+    const t = this.through;
+    this.throughReady.then(() => { if (!t.isDestroyed() && this.ignoring && !t.isVisible() && this.win.isVisible()) t.showInactive(); }).catch(() => {});
+  }
+  hideThrough() { if (this.through && !this.through.isDestroyed() && this.through.isVisible()) this.through.hide(); }
+  /** Over the toolbar's own button (52 px from the right edge, 44 px down), and on the screen. */
+  layoutThrough() {
+    if (!this.through || this.through.isDestroyed() || !this.ignoring) return;
+    const b = this.win.getContentBounds(), a = screen.getDisplayMatching(b).workArea, open = this.throughIsOpen;
+    const width = open ? 270 : 30, height = open ? (process.platform === 'linux' ? 118 : 222) : 30;
+    let right = b.x + Math.max(30, b.width - 37), y = b.y + Math.min(29, Math.max(0, b.height - 30));
+    if (!HEADLESS) { right = Math.max(a.x + width, Math.min(right, a.x + a.width)); y = Math.max(a.y, Math.min(y, a.y + a.height - height)); }
+    this.through.setBounds({ x: right - width, y, width, height });
+    this.through.setAlwaysOnTop(true, 'floating');
+  }
+  openThrough(on) {
+    this.throughIsOpen = on;
+    if (!on) this.previewDone();
+    this.layoutThrough();
+  }
+  /** The panel closed: the window shows the opacity for where the pointer is again. */
+  previewDone() { if (this.previewHover !== null) { this.previewHover = null; this.applyOpacity(true); } }
+  /** On top when pinned, and while clicks go through: a click on the app behind would bring it over the window. */
+  applyTop() {
+    const on = this.pinned || (this.clickThrough && !this.cover);
+    if (on !== this.win.isAlwaysOnTop()) this.win.setAlwaysOnTop(on, 'floating');
   }
 
   stepOpacity(d) {
-    this.setOpacity((S.opacity ?? 1) + d);
-    this.pushState();
+    this.setOpacity(this.baseOpacity + d);
+    this.pushOpacity();
   }
 
   togglePin() {
-    const on = !this.win.isAlwaysOnTop();
-    this.win.setAlwaysOnTop(on, 'floating');
-    S.onTop = on;
+    this.pinned = !this.pinned;
+    this.applyTop();
+    S.onTop = this.pinned;
     dirty('settings');
     this.pushState();
   }
@@ -657,12 +753,21 @@ class Win {
     const p = screen.getCursorScreenPoint(), b = this.win.getContentBounds();
     const inside = p.x >= b.x && p.x < b.x + b.width && p.y >= b.y && p.y < b.y + b.height;
     const fromTop = p.y - b.y;
+    if (S.hoverOn) this.setPointerOver(inside && !this.clickThrough);
+    if (this.clickThrough) {
+      // Clicks elsewhere go to other apps, unseen here: the open panel closes once the pointer has been away for a while.
+      const t = this.throughIsOpen && this.through && !this.through.isDestroyed() && this.through.getBounds();
+      const at = t && p.x >= t.x - 20 && p.x < t.x + t.width + 20 && p.y >= t.y - 20 && p.y < t.y + t.height + 20;
+      this.awayTicks = t && !at ? (this.awayTicks || 0) + 1 : 0;
+      if (this.awayTicks > 25) { this.awayTicks = 0; this.through.webContents.send('sfwb:throughOpen', false); }
+      return;
+    }
     if (inside && (fromTop <= REVEAL_ZONE || (this.barShown && fromTop <= this.barHeight))) this.showBar(); else this.scheduleHide();
   }
   showBar() {
     clearTimeout(this.hideTimer);
     this.hideTimer = null;
-    if (this.barShown || this.cover) return;
+    if (this.barShown || this.cover || this.clickThrough) return;
     this.barShown = true;
     this.bar.setVisible(true);
     this.win.contentView.addChildView(this.bar);   // to the top
@@ -725,8 +830,8 @@ class Win {
     this.win.contentView.addChildView(v);
     this.cover = v;
     this.hideSubs();
-    this.opacityBeforeCover = this.win.getOpacity();
-    this.win.setOpacity(1);
+    this.applyOpacity();
+    this.applyThrough();
     this.barShown = false;
     this.bar.setVisible(false);
     this.win.contentView.removeChildView(this.bar);
@@ -740,15 +845,15 @@ class Win {
     if (v === this.readyCover) v.setVisible(false);
     else { this.win.contentView.removeChildView(v); v.webContents.close(); }
     this.cover = null;
-    this.win.setOpacity(this.opacityBeforeCover ?? 1);
-    this.updateSubs();
+    this.applyOpacity();
+    this.applyThrough();
     this.wc.focus();
   }
 
   // MARK: opaque subtitles. The window's opacity fades everything in it, so the subtitles a page draws as text
   // (found by subs.js) are copied into a click-through child window that isn't faded, placed exactly over them.
   /** Whether the current tab should look for subtitles: setting on, window faded, nothing covering it. */
-  subsWanted() { return !!S.opaqueSubs && this.win.getOpacity() < 0.999 && !this.cover && !panicked; }
+  subsWanted() { return !!S.opaqueSubs && this.wantedOpacity < 0.999 && !this.cover && !panicked; }
   /** Whether the copy shows now: also while the window is on screen (it keeps its lines while minimized). */
   subsActive() { return this.subsWanted() && this.win.isVisible() && !this.win.isMinimized(); }
   /** Tells the current tab whether to look for subtitles, and shows or hides the copy. */
@@ -850,8 +955,9 @@ class Win {
   }
 
   closed() {
-    if (this.subs && !this.subs.isDestroyed()) this.subs.destroy();
+    for (const s of [this.subs, this.through]) if (s && !s.isDestroyed()) s.destroy();
     clearInterval(this.timer);
+    clearInterval(this.fade);
     clearTimeout(this.hideTimer);
     for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close();
     wins.delete(this);
@@ -884,22 +990,25 @@ function pauseMedia(wc) {
 function togglePanic() {
   if (panicked) {
     panicked = false;
+    hiding.apply(S, wins, false);
     for (const w of wins) {
       clearTimeout(w.minimizeTimer);
       for (const t of w.tabs) t.webContents?.setAudioMuted(false);
       w.hideCover();
       if (w.win.isMinimized()) w.win.restore();
       w.updateSubs();
+      w.applyThrough();
     }
     for (const p of hiddenByPanic.splice(0)) if (!p.isDestroyed()) p.show();
     lastWin?.win.focus();
     return;
   }
-  for (const w of wins) { w.hideSubs(); w.bar.webContents.send('sfwb:pageClick'); }   // first, before anything else moves; closes the popovers and plugin popups
+  for (const w of wins) { w.hideSubs(); w.hideThrough(); w.bar.webContents.send('sfwb:pageClick'); }   // first, before anything else moves; closes the popovers and plugin popups
   if (S.panicClosesPrivate) for (const w of wins) w.closePrivateTabs();
   const action = S.panicAction || 'minimize';
   if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(true); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
+  hiding.apply(S, wins, true);
   for (const w of wins) {
     for (const t of w.tabs) if (t.webContents) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
     if (action === 'cover') w.showCover(coverTarget());
@@ -1096,7 +1205,9 @@ const updater = {
 };
 const SETTABLE = {
   autoUpdate: () => { if (S.autoUpdate) updates.check(); },
-  minOpacity: () => { for (const w of wins) { w.setOpacity(w.win.getOpacity()); w.pushState(); } },
+  minOpacity: () => { for (const w of wins) { w.setOpacity(w.baseOpacity); w.pushOpacity(); } },
+  pauseOnOutput: () => {},
+  disguiseAlways: () => hiding.apply(S, wins, panicked),
   adblock: adChanged,
   dns: () => { applyDNS(); if (vpn.running()) vpn.restart(); },   // the tunnel asks the chosen DNS service too
   vpn: () => vpn.restart(),
@@ -1111,6 +1222,11 @@ function applyCapture() {
   adChanged();   // the toolbars' and Settings' switches
 }
 function setHideFromCapture(on) { S.hideFromCapture = !!on; dirty('settings'); applyCapture(); }
+function disguiseState() {
+  const id = S.disguise || '';
+  return { id, always: !!S.disguiseAlways, all: [...hiding.BUILT_IN, ...(S.disguiseName ? [['custom', S.disguiseName]] : [])], picture: id && hiding.image(id)?.resize({ width: 44 }).toDataURL() || '' };
+}
+let checkSound = null;   // see hiding.watchSound
 function prepareCovers() { for (const w of wins) w.prepareCover(); }
 
 const api = {
@@ -1126,7 +1242,20 @@ const api = {
   closeTab: ({ w }, i) => w.closeTab(i),
   toggleFill: ({ w }) => w.toggleFill(),
   toggleShield: ({ w }) => w.toggleShield(),   // the shield panel's "On <site>" switch
-  setOpacity: ({ w }, v) => w.setOpacity(Number(v)),
+  // The opacity panel. While one of its sliders moves, the window shows the opacity it sets, wherever the pointer is.
+  setOpacity: ({ w }, v) => { w.previewHover = false; w.setOpacity(Number(v)); },
+  setHover: ({ w }, on, v) => {
+    if (Number(v) > 0 && Number(v) <= 1) S.hoverOpacity = Number(v);
+    S.hoverOn = !!on;
+    dirty('settings');
+    w.previewHover = S.hoverOn;
+    for (const x of wins) { x.applyOpacity(); x.pushOpacity(); }
+  },
+  setThrough: ({ w }, on) => w.setThrough(!!on),
+  opacityState: ({ w }) => w.pushOpacity(),
+  opacityClosed: ({ w }) => w.previewDone(),
+  throughOpen: ({ w }, on) => w.openThrough(!!on),
+  soundCheck: () => { checkSound?.(); },
   togglePin: ({ w }) => w.togglePin(),
   tabMenu: ({ w }) => w.tabMenu(),
   barState: ({ w }, s) => w.barState(s || {}),
@@ -1187,6 +1316,7 @@ const api = {
   openDownloads: () => shell.openPath(app.getPath('downloads')),
   // settings
   settings: () => ({
+    pauseOnOutput: S.pauseOnOutput ?? true, disguise: disguiseState(),
     autoUpdate: updater.automatic, update: updates.status(),
     minOpacity: S.minOpacity ?? 0.5, opaqueSubs: !!S.opaqueSubs, adblock: S.adblock ?? true, adStatus: adblock.status(), adUpdated: S.adblockUpdated || null,
     allowed: S.adblockAllow || [], dns: S.dns || 'adguard', dnsChoices: lib.DNS_CHOICES,
@@ -1229,6 +1359,17 @@ const api = {
       message: 'Choose the page to show when you press the panic shortcut', filters: [{ name: 'Web pages', extensions: ['html', 'htm'] }], properties: ['openFile'] });
     if (!r.canceled && r.filePaths[0]) { S.coverFile = r.filePaths[0]; dirty('settings'); prepareCovers(); }
     return S.coverFile || '';
+  },
+  setDisguise: async ({ e }, id) => {
+    if (id === 'choose') {
+      const r = await dialog.showOpenDialog(BrowserWindow.fromWebContents(e.sender), {
+        message: 'Choose the picture to show in the taskbar. Its file name becomes the window title.', filters: [{ name: 'Pictures', extensions: ['png', 'jpg', 'jpeg'] }], properties: ['openFile'] });
+      if (r.canceled || !r.filePaths[0]) return disguiseState();
+      if (hiding.setCustom(r.filePaths[0], S)) S.disguise = 'custom'; else shell.beep();
+    } else if (!id || hiding.image(id)) S.disguise = id || '';
+    dirty('settings');
+    hiding.apply(S, wins, panicked);
+    return disguiseState();
   },
   closeWindowOf: ({ e }) => BrowserWindow.fromWebContents(e.sender)?.close(),
   // Report a Problem
@@ -1347,6 +1488,7 @@ else {
       { label: 'Show or Hide Bookmarks Bar', accelerator: 'Ctrl+Shift+B', registerAccelerator: false, click: () => { toggleBookmarksBar(); lastWin?.showBar(); } },
       { label: 'Bookmark Manager', accelerator: 'Ctrl+Shift+O', registerAccelerator: false, click: () => lastWin?.showPage('bookmarks') },
     ] }]) : null);
+    if (process.platform === 'win32') app.setAppUserModelId(hiding.APP_ID);   // the installer's shortcuts have it too
     protocol.handle('sfwb', servePage);
     protocol.handle('sfwb-plugin', req => plugins.serve(req));
     app.on('browser-window-created', (_e, b) => b.setContentProtection(!!S.hideFromCapture));   // Settings, Import, subtitles
@@ -1378,6 +1520,12 @@ else {
     const urls = argURLs(process.argv);
     if (urls.length) new Win(urls); else if (S.lastTabs?.length) new Win(S.lastTabs, S.lastSelected || 0, Array.isArray(S.lastTitles) ? S.lastTitles : []); else new Win([HOME]);
     updates.start(updater);
+    checkSound = hiding.watchSound({
+      enabled: () => S.pauseOnOutput ?? true,
+      audible: () => [...wins].some(w => w.tabs.some(t => t.webContents?.isCurrentlyAudible())),
+      ask: () => process.platform === 'linux' ? hiding.linuxOutput() : [...wins][0].bar.webContents.executeJavaScript('soundOutput()'),
+      changed: () => { for (const w of wins) for (const t of w.tabs) if (t.webContents) pauseMedia(t.webContents); },
+    });
     // Waking from sleep: the tunnel is checked at once, and lists that couldn't be downloaded are tried again.
     powerMonitor.on('resume', () => { vpn.wake(); adblock.retryNow(); });
     if (!S.importOffered) {

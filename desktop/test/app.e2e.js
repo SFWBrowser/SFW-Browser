@@ -76,9 +76,10 @@ const key = (where, keyCode, modifiers = []) => M(new Function('electron', 'arg'
   if (k.length === 1 && !m.some(x => x !== 'shift')) wc.sendInputEvent({ type: 'char', keyCode: k, modifiers: m });
   wc.sendInputEvent({ type: 'keyUp', keyCode: k, modifiers: m });`), [where, keyCode, modifiers]);
 const type = async (where, text) => { for (const ch of text) await key(where, ch); };
+// After two frames: a tab that was just shown loses input sent before it has drawn.
 const click = (sel, modifiers = [], button = 'left') => M(new Function('electron', 'arg', `const { BaseWindow, BrowserWindow } = electron; ${FIND}
   const [sel, modifiers, button] = arg;
-  return tab.executeJavaScript('(' + (s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }) + ')(' + JSON.stringify(sel) + ')')
+  return tab.executeJavaScript('new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r))).then(() => 0)').then(() => tab.executeJavaScript('(' + (s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }) + ')(' + JSON.stringify(sel) + ')'))
     .then(([x, y]) => { for (const type of ['mouseDown', 'mouseUp']) tab.sendInputEvent({ type, x: Math.round(x), y: Math.round(y), button, clickCount: 1, modifiers }); });`),
   [sel, modifiers, button]);
 const state = () => inMain(`const bar = view('bar').webContents;
@@ -178,11 +179,10 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   ok(await until(() => js('bar', '!starPanel.hidden && starPanel.classList.contains("anim") && document.activeElement === bmName && bmName.value === "Links"')),
     'Ctrl+D opens the star panel, growing out of the star, with the name ready to edit');
   ok(await until(() => js('bar', 'document.querySelector("#star .solid") !== null')), 'the star fills: the page is bookmarked at once');
-  await sleep(600);
-  ok(links().some(b => b.url === U('/links.html')), 'and saved');
+  ok(await until(() => links().some(b => b.url === U('/links.html'))), 'and saved');
   await js('bar', 'bmFolder.value = "new"; bmFolder.onchange({ target: bmFolder }); bmNewFolder.value = "E2E"; bmName.value = "My links"; bmDone.click()');
-  await sleep(600);
-  let tree = readJSON('bookmarks.json');
+  let tree;
+  await until(() => (tree = readJSON('bookmarks.json'))?.children.some(c => c.title === 'E2E'));
   const e2eFolder = tree.children.find(c => c.title === 'E2E');
   ok(e2eFolder?.children?.[0]?.title === 'My links' && !tree.children.some(c => c.url), 'Done renames it and moves it into a new folder on the bar');
   ok(await until(() => js('bar', 'starPanel.hidden')), 'and closes the panel');
@@ -203,9 +203,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   ok(await until(async () => (await barItems()).join() === 'Page B,Page C,E2E'), 'and a drop reorders the bar');
   await dragTo('Page B', 'E2E', 0.5);
   ok(await until(async () => (await barItems()).join() === 'Page C,E2E'), 'dropping on a folder moves the link into it');
-  await sleep(600);
-  tree = readJSON('bookmarks.json');
-  ok(tree.children.find(c => c.title === 'E2E')?.children.map(c => c.title).join() === 'My links,Page B', 'the order is saved');
+  ok(await until(() => { tree = readJSON('bookmarks.json'); return tree?.children.find(c => c.title === 'E2E')?.children.map(c => c.title).join() === 'My links,Page B'; }), 'the order is saved');
   await js('bar', '[...document.querySelectorAll("#bmRow .bmi")].find(b => b.textContent === "E2E").click()');
   ok(await until(() => js('bar', 'menus.length === 1 && [...menus[0].el.querySelectorAll(".bmi")].map(b => b.textContent).join() === "My links,Page B"')), 'a folder opens a menu of its contents');
   ok(await js('bar', '!!menus[0].el.querySelector(".all")') && await inMain('return view("bar").getBounds().height > 89;'), 'with Open All in Tabs, and the toolbar grows to show it');
@@ -229,8 +227,7 @@ const loaded = url => until(async () => (await state()).tabURL === url && !(awai
   await until(async () => (await barItems()).join() === 'Page C,E2E');
   await key('tab', 'B', [CTRL, 'shift']);
   ok(await until(async () => await js('bar', 'document.getElementById("bmRow").hidden') && await inMain('return view("bar").getBounds().height === 62;')), 'Ctrl+Shift+B hides the bookmarks bar and the toolbar shrinks');
-  await sleep(600);
-  ok(readJSON('settings.json')?.bookmarksBar === false, 'which is remembered');
+  ok(await until(() => readJSON('settings.json')?.bookmarksBar === false), 'which is remembered');
   await key('tab', 'B', [CTRL, 'shift']);
   ok(await until(async () => !await js('bar', 'document.getElementById("bmRow").hidden') && await inMain('return view("bar").getBounds().height === 89;')), 'and again shows it');
   // Double click on the empty tab bar: maximize, and back.

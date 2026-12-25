@@ -1,5 +1,5 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Toolbar</title>
+<html><head><meta charset="utf-8"><title>Toolbar</title><link rel="stylesheet" href="panel.css">
 <style>
   /* The toolbar overlay: tabs and tools, shown over the top of the page while the pointer is there. */
   html, body { margin: 0; background: transparent; overflow: hidden; font: 12px system-ui, "Segoe UI", sans-serif; color: #eee; user-select: none; }
@@ -36,9 +36,8 @@
   #url:focus { border-color: #6ae; }
   #star { position: absolute; right: 0; top: 0; }
   #star:hover { background: #fff1; }
-  #pop { position: absolute; top: calc(var(--bh) - 2px); right: 30px; width: 220px; height: 36px; box-sizing: border-box; padding: 0 12px; border-radius: 8px;
-    background: rgba(44, 44, 46, .98); border: 1px solid #fff2; display: flex; align-items: center; }
-  #pop input { width: 100%; }
+  #pop { position: absolute; top: calc(var(--bh) - 2px); right: 30px; width: 260px; max-width: calc(100vw - 40px); max-height: calc(100vh - var(--bh) - 4px); overflow: auto; box-sizing: border-box; padding: 10px 14px 12px; border-radius: 10px;
+    background: rgba(44, 44, 46, .98); border: 1px solid #fff2; box-shadow: 0 8px 24px #0007; }
   /* The shield panel: ad blocker, VPN and secure DNS. It grows out of the shield, then its rows drop in one after another.
      Dark like the toolbar it hangs from, whatever the system's appearance. */
   #shieldPanel, #starPanel { position: absolute; top: calc(var(--bh) + 2px); width: 260px; max-width: calc(100vw - 12px); max-height: calc(100vh - var(--bh) - 4px); overflow: auto;
@@ -94,15 +93,6 @@
   #dropLine { position: absolute; background: #6ae; border-radius: 1px; pointer-events: none; z-index: 5; }
   .cap { font-size: 10px; font-weight: 600; letter-spacing: .05em; text-transform: uppercase; color: #fff9; margin-top: 8px; }
   .cap:first-child { margin-top: 0; }
-  .sw { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
-  .sw span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-  .sw:has(:disabled) { opacity: .45; }
-  [role=switch] { appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: #fff3;
-    transition: background .15s; }
-  [role=switch]::before { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s; }
-  [role=switch]:checked { background: #3a8ee6; }
-  [role=switch]:checked::before { transform: translateX(12px); }
-  .status { font-size: 11px; color: #fffb; line-height: 1.35; }
   #shieldPanel select { height: 24px; border: 1px solid #fff2; border-radius: 6px; background: #0006; color: inherit; font: inherit; font-size: 12px; padding: 0 4px; }
   #shieldPanel select:focus-visible { outline: 2px solid #6ae; outline-offset: -1px; }
   #allSettings, #vpnRetry { width: auto; height: auto; align-self: flex-start; margin-top: 4px; padding: 2px 4px; margin-left: -4px; color: #6ae; font: inherit; }
@@ -121,7 +111,7 @@
     <button data-cmd="toggleFill" title="Fill window with video (Ctrl+Shift+F)">ICON:fill</button>
     <button id="shield" title="Ad blocker" aria-haspopup="dialog" aria-controls="shieldPanel" aria-expanded="false"></button>
     <span id="plugIcons" style="display: contents"></span>
-    <button id="opacity" title="Opacity (Ctrl+Alt+Up, Ctrl+Alt+Down)">ICON:opacity</button>
+    <button id="opacity" title="Opacity (Ctrl+Alt+Up, Ctrl+Alt+Down) and letting clicks through" aria-haspopup="dialog" aria-controls="pop" aria-expanded="false">ICON:opacity</button>
     <button id="pin" data-cmd="togglePin"></button>
   </div>
   <div class="row" id="bmRow" role="toolbar" aria-label="Bookmarks bar" hidden></div>
@@ -135,7 +125,7 @@
   <div class="btns"><button id="bmRemove">Remove</button><button id="bmDone" class="primary">Done</button></div>
 </div>
 <div id="plugPanel" role="dialog" hidden><iframe id="plugFrame" src="about:blank"></iframe></div>
-<div id="pop" hidden><input id="slider" type="range" min="0.5" max="1" step="0.01" aria-label="Window opacity"></div>
+<div id="pop" role="dialog" aria-label="Opacity" hidden></div>
 <div id="shieldPanel" role="dialog" aria-label="Ad blocker, VPN and DNS" hidden>
   <div class="cap">Ad blocker</div>
   <label class="sw"><span>Block ads</span><input type="checkbox" role="switch" id="adOn"></label>
@@ -151,6 +141,7 @@
   <label class="sw" id="capRow"><span>Hide from screen sharing</span><input type="checkbox" role="switch" id="capOn"></label>
   <button id="allSettings">All settings…</button>
 </div>
+<script src="opacity.js"></script>
 <script>
 const ICONS = {
   close: '<path d="M4 4l8 8M12 4l-8 8"/>',
@@ -200,8 +191,6 @@ sfwb.on('state', s => {
     report();
   }
   $('pin').title = (s.onTop ? 'Stop keeping on top' : 'Keep on top') + ' (Ctrl+Alt+T)';
-  slider.min = s.minOpacity;
-  slider.value = s.opacity;
   showPlugins(s.plugins || []);
 });
 
@@ -250,6 +239,8 @@ $('bar').oncontextmenu = e => { if (e.target.closest('input')) return; e.prevent
 const report = () => {
   const open = [pop, panel, starPanel, plugPanel, ...menus.map(m => m.el)].filter(p => !p.hidden);
   $('shield').setAttribute('aria-expanded', !panel.hidden);
+  if ($('opacity').getAttribute('aria-expanded') === 'true' && pop.hidden) call('opacityClosed');
+  $('opacity').setAttribute('aria-expanded', !pop.hidden);
   star.setAttribute('aria-expanded', !starPanel.hidden);
   // A panel's full height, even while it is cut short by the view; the main process keeps it within the window.
   const need = p => p.offsetTop + p.offsetHeight + p.scrollHeight - p.clientHeight + 36;
@@ -280,10 +271,11 @@ url.onkeydown = e => {
 };
 sfwb.on('focusAddress', () => { url.focus(); url.select(); });
 
-// Opacity slider in a small popover under its button.
-const pop = $('pop'), slider = $('slider');
+// The opacity panel, under its button.
+const pop = $('pop');
+sfwb.on('opacity', opacityControls(pop, call));
+sfwb.on('openOpacity', () => { pop.hidden = false; report(); });
 $('opacity').onclick = () => { pop.hidden = !pop.hidden; report(); };
-slider.oninput = () => call('setOpacity', slider.value);
 document.addEventListener('mousedown', e => {
   if (!pop.hidden && !pop.contains(e.target) && !e.target.closest('#opacity')) { pop.hidden = true; report(); }
   if (!panel.hidden && !panel.contains(e.target) && !e.target.closest('#shield')) closePanel();
@@ -341,6 +333,13 @@ $('shield').onclick = async e => {
   if (e.detail === 0) panel.querySelector('input:enabled, select').focus();   // opened from the keyboard
 };
 function closePanel() { panel.hidden = true; panel.classList.remove('anim'); report(); }
+// The sound output in use, as a text: main.js asks while a tab plays, and pauses when it changes.
+async function soundOutput() {
+  const d = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput');
+  const now = d.find(d => d.deviceId === 'default') || d[0];
+  return now ? `${now.groupId} ${now.label}` : 'none';
+}
+navigator.mediaDevices?.addEventListener('devicechange', () => call('soundCheck'));
 sfwb.on('pageClick', () => { pop.hidden = true; closePanel(); closeMenus(); closePlugin(); if (!starPanel.hidden) closeStar(true); });
 $('adOn').onchange = e => call('set', 'adblock', e.target.checked);
 $('siteOn').onchange = () => call('toggleShield');

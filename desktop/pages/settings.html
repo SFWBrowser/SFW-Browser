@@ -7,6 +7,7 @@
   #record.on { outline: 2px solid var(--accent); }
   .data { display: flex; flex-wrap: wrap; gap: 6px; }
   .data h2 { width: 100%; }
+  .pic { display: inline-flex; align-items: center; gap: 6px; }
   .bad { color: #b3261e; font-weight: 600; }
   @media (prefers-color-scheme: dark) { .bad { color: #ff8a80; } }
 </style></head>
@@ -26,6 +27,9 @@
       <p class="note">The opacity slider won't go below this, so the window can't be faded out of sight by accident.</p>
       <label id="opaqueSubsRow"><input type="checkbox" id="opaqueSubs" aria-describedby="subsNote"> Keep subtitles* opaque</label>
       <p class="note" id="subsNote">* Subtitles burned into the video can't be exempted; subtitles the site draws as text on top of the video stay fully opaque.</p></div>
+    <span class="label">Sound:</span>
+    <div><label><input type="checkbox" id="pauseOnOutput" aria-describedby="soundNote"> Pause when the sound output changes</label>
+      <p class="note" id="soundNote">When headphones are unplugged or another speaker takes over, videos and music stop instead of carrying on out loud.</p></div>
     <span class="label">Plugins:</span>
     <div><button id="plugins">Plugins…</button></div>
     <span class="label">Updates:</span>
@@ -86,6 +90,10 @@
       <p class="note">With the first two, press the shortcut again to bring everything back.</p>
       <label><input type="checkbox" id="panicClosesPrivate"> Close private tabs too (they don't come back)</label>
     </div>
+    <span class="label" id="disguiseLabel">Disguise as:</span>
+    <div><span class="pic"><img id="disguisePic" alt="" width="22" height="22" hidden><select id="disguise" aria-labelledby="disguiseLabel"></select></span>
+      <label><input type="checkbox" id="disguiseAlways"> All the time, not only after the panic shortcut</label>
+      <p class="note" id="disguiseNote">Changes the taskbar icon and the window's title.</p></div>
   </div>
 </section>
 
@@ -113,6 +121,7 @@ let s;
 for (let p = 10; p <= 90; p += 10) $('minOpacity').add(new Option(p + '%', p / 100));
 $('minOpacity').onchange = e => set('minOpacity', Number(e.target.value));
 $('opaqueSubs').onchange = e => set('opaqueSubs', e.target.checked);
+$('pauseOnOutput').onchange = e => set('pauseOnOutput', e.target.checked);
 $('autoUpdate').onchange = e => set('autoUpdate', e.target.checked);
 $('updateNow').onclick = () => call('updateNow');
 $('adblock').onchange = e => set('adblock', e.target.checked);
@@ -133,6 +142,8 @@ $('done').onclick = () => call('closeWindowOf');
 async function load() {
   s = await call('settings');
   $('minOpacity').value = String(s.minOpacity);
+  $('pauseOnOutput').checked = s.pauseOnOutput;
+  showDisguise();
   $('opaqueSubs').checked = s.opaqueSubs;
   $('hideFromCapture').checked = s.hideFromCapture;
   // Linux has no way for an app to keep its windows out of captures.
@@ -157,6 +168,20 @@ async function load() {
   $('minimizeText').textContent = 'Pause videos, mute sound and minimize' + (s.platform === 'win32' ? ' to the taskbar' : '');
   showAction();
 }
+
+// Another icon and name in the taskbar.
+function showDisguise() {
+  const d = s.disguise;
+  $('disguise').replaceChildren(...[['', 'No disguise'], ...d.all, ['choose', 'Choose a picture…']].map(([id, name]) => new Option(name, id)));
+  $('disguise').value = d.id;
+  $('disguisePic').hidden = !d.picture;
+  if (d.picture) $('disguisePic').src = d.picture;
+  $('disguiseAlways').checked = d.always;
+  $('disguiseAlways').disabled = !d.id;
+  if (s.platform === 'linux') $('disguiseNote').textContent = "Changes the window's icon and title. Some desktops keep showing the browser's own icon.";
+}
+$('disguise').onchange = async e => { s.disguise = await call('setDisguise', e.target.value); showDisguise(); };
+$('disguiseAlways').onchange = e => set('disguiseAlways', e.target.checked);
 
 // What the panic shortcut does.
 function showAction() {

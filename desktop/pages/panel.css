@@ -1,0 +1,18 @@
+/* The toolbar's panels: rows with a switch, sliders and small print (bar.html, through.html). Dark like the toolbar they hang from. */
+.sw { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.sw span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.sw:has(:disabled) { opacity: .45; }
+[role=switch] { appearance: none; flex: none; position: relative; width: 28px; height: 16px; margin: 0; border-radius: 8px; background: #fff3;
+  transition: background .15s; }
+[role=switch]::before { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: #fff; transition: transform .15s; }
+[role=switch]:checked { background: #3a8ee6; }
+[role=switch]:checked::before { transform: translateX(12px); }
+[role=switch]:focus-visible { outline: 2px solid #6ae; outline-offset: 1px; }
+.status { font-size: 11px; color: #fffb; line-height: 1.35; }
+.range { display: flex; align-items: center; gap: 8px; }
+.range input { flex: 1; min-width: 0; margin: 0; }
+.range output { width: 34px; text-align: right; font-size: 11px; color: #fffb; font-variant-numeric: tabular-nums; }
+.range:has(:disabled) { opacity: .45; }
+.opacity { display: flex; flex-direction: column; gap: 7px; color-scheme: dark; font-size: 13px; }
+.opacity .sw { margin-top: 5px; }
+@media (prefers-reduced-motion: reduce) { [role=switch], [role=switch]::before { transition: none; } }
