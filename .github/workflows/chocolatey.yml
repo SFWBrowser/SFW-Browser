@@ -1,0 +1,25 @@
+# Sends a published release to Chocolatey's community repository. The key is the repository secret CHOCO_API_KEY.
+name: Chocolatey
+on:
+  workflow_dispatch:
+    inputs: { version: { description: "A published version", required: true } }
+permissions:
+  contents: read
+jobs:
+  push:
+    runs-on: windows-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Pack
+        shell: pwsh
+        env: { VERSION: "${{ inputs.version }}" }
+        run: |
+          node scripts/packages.js $env:VERSION out; if ($LASTEXITCODE) { exit 1 }
+          cd out/chocolatey; choco pack; if ($LASTEXITCODE) { exit 1 }
+      - name: Push
+        shell: pwsh
+        env: { VERSION: "${{ inputs.version }}", KEY: "${{ secrets.CHOCO_API_KEY }}" }
+        run: |
+          if (-not $env:KEY) { throw 'The secret CHOCO_API_KEY is not set.' }
+          cd out/chocolatey; choco push "sfw-browser.$env:VERSION.nupkg" --source https://push.chocolatey.org/ --api-key $env:KEY; exit $LASTEXITCODE
