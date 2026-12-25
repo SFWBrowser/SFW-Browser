@@ -2,7 +2,8 @@
   "redirects": [
     { "source": "/index.html", "destination": "/", "permanent": true },
     { "source": "/tr/index.html", "destination": "/tr/", "permanent": true },
-    { "source": "/:path*", "has": [{ "type": "host", "value": "(sfw-browser|safeforworkbrowser)\\.vercel\\.app" }], "destination": "https://sfwbrowser.vercel.app/:path*", "permanent": true }
+    { "source": "/(.*)", "has": [{ "type": "host", "value": "sfw-browser.vercel.app" }], "destination": "https://sfwbrowser.vercel.app/$1", "permanent": true },
+    { "source": "/(.*)", "has": [{ "type": "host", "value": "safeforworkbrowser.vercel.app" }], "destination": "https://sfwbrowser.vercel.app/$1", "permanent": true }
   ],
   "headers": [
     { "source": "/install.(sh|ps1)", "headers": [{ "key": "Content-Type", "value": "text/plain; charset=utf-8" }] },
