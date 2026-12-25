@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Written by scripts/site-build.js from ../how-it-hides.html: change that one. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFW Browser nasıl gizlenir: saydamlık ve panik tuşu</title>
+<meta name="description" content="Pencereyi tablonuzun üstünde eritin, tek bir panik tuşuyla yok edin, altyazıları okunur tutun, videoyu ekranı değil pencereyi dolduracak şekilde izleyin.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/tr/how-it-hides.html">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/how-it-hides.html">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/how-it-hides.html">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/how-it-hides.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/tr/how-it-hides.html">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="SFW Browser nasıl gizlenir: saydamlık ve panik tuşu">
+<meta property="og:description" content="Pencereyi tablonuzun üstünde eritin, tek bir panik tuşuyla yok edin, altyazıları okunur tutun, videoyu ekranı değil pencereyi dolduracak şekilde izleyin.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="tr/"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="tr/how-it-hides.html" aria-current="page">Nasıl Çalışır</a>
+    <a href="tr/features.html">Özellikler</a>
+    <a href="tr/privacy.html">Gizlilik</a>
+    <a href="tr/download.html">İndir</a>
+    <a href="tr/changelog.html">Sürüm notları</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section id="hides" class="band">
+  <p class="eyebrow">Nasıl Çalışır</p>
+  <h1>Soldurun, saklayın, <span class="grad">izlemeye devam edin</span></h1>
+  <p class="sub">İşin sırrı iki numarada: saydamlık pencereyi tablonuzun içinde eritir, panik tuşu da biri masanıza varmadan onu ortadan kaldırır.</p>
+
+  <article class="feat">
+    <figure class="feat-media"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/transparency-still.png"><source srcset="media/transparency.webp" type="image/webp"><img src="media/transparency.gif" alt="The opacity slider fading the window until the work behind it shows through" width="960" height="600" loading="lazy"></picture></figure>
+    <div>
+      <span class="tag">01</span>
+      <h2>Göz önünde saklanın</h2>
+      <p>Kaydırıcıyı çekin, pencerenin tamamı arkadaki tablo görünene kadar saydamlaşır ama yine de öteki pencerelerin üstünde kalır. Ayarlarda belirlediğiniz alt sınırın (varsayılan %50, en düşük %10) altına inmez; yani pencereyi yanlışlıkla kaybetmezsiniz.</p>
+    </div>
+  </article>
+
+  <article class="feat flip">
+    <figure class="feat-media"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/panic-still.png"><source srcset="media/panic.webp" type="image/webp"><img src="media/panic.gif" alt="The panic key covering a playing video, then bringing it back" width="960" height="600" loading="lazy"></picture></figure>
+    <div>
+      <span class="tag">02</span>
+      <h2>Yönetici veya HR mı geliyor? Panik tuşuyla gizle.</h2>
+      <p>Panik tuşu (varsayılan ⌥⇧Z / Alt+Shift+Z) başka bir uygulama öndeyken bile çalışır: videoyu durdurur, sesi kapatır, sonra pencereyi küçültür, masum bir sayfayla örter ya da uygulamayı kapatır. Tekrar basın, kaldığınız yerden devam. macOS'ta pencere Dock'a gitmeden önce tek bir noktaya küçülür; Dock animasyonu bile sizi ele vermez.</p>
+    </div>
+  </article>
+
+  <article class="feat">
+    <figure class="feat-media subdemo" role="img" aria-label="Çizim: bir tablonun üstünde solmuş bir video, altyazı satırı ise tam opak">
+      <span class="sheet" aria-hidden="true"><i>Line item</i><i>Q1</i><i>Q2</i><i>Q3</i><i>Office rent</i><i>42,000</i><i>42,000</i><i>42,000</i><i>Software</i><i>8,600</i><i>8,900</i><i>9,100</i><i>Hardware</i><i>12,000</i><i>3,500</i><i>4,200</i><i>Travel</i><i>6,200</i><i>7,400</i><i>5,800</i><i>Training</i><i>3,000</i><i>4,500</i><i>2,700</i><i>Marketing</i><i>18,500</i><i>22,000</i><i>19,000</i><i>Events</i><i>4,000</i><i>12,500</i><i>6,000</i><i>Contractors</i><i>21,000</i><i>19,500</i><i>20,200</i><i>Cloud hosting</i><i>11,200</i><i>11,800</i><i>12,400</i><i>Insurance</i><i>2,600</i><i>2,600</i><i>2,600</i><i>Recruiting</i><i>9,000</i><i>6,500</i><i>7,100</i><i>Legal</i><i>3,500</i><i>2,000</i><i>2,900</i><i>Research</i><i>7,600</i><i>8,200</i><i>8,800</i><i>Utilities</i><i>1,800</i><i>1,650</i><i>1,700</i></span>
+      <span class="vid" aria-hidden="true"><i class="sun"></i><i class="hill"></i><i class="hill two"></i><i class="bar"></i></span>
+      <span class="cap" aria-hidden="true">Söylemiştim, kimse bakmıyor.</span>
+    </figure>
+    <div>
+      <span class="tag">03</span>
+      <h2>Altyazıyı okunaklı tut</h2>
+      <p>Yabancı dilde mi izliyorsunuz? Sitenin videonun üstüne yazı olarak çizdiği altyazılar (YouTube, Video.js, JW Player, Plyr ve WebVTT) her şey solarken tam opak kalır. Ayarlardan “Keep subtitles opaque” seçeneğini açmanız yeterli. Görüntüye gömülü altyazılar videonun piksellerinin parçası olduğu için onlar videoyla birlikte solar.</p>
+    </div>
+  </article>
+
+  <div class="duo">
+    <article class="panel">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="media/fill-still.png"><source srcset="media/fill.webp" type="image/webp"><img src="media/fill.gif" alt="Fill window: the player grows to fill the whole window" loading="lazy"></picture>
+      <div><span class="tag">04</span><h3>Tam ekran ama pencere kadar</h3>
+      <p>Sitenin tam ekran düğmesi ekranınızı değil pencereyi doldurur. Sitenin kendi kontrolleri ve altyazıları da gelir, sayfanın geri kalanı kaybolur.</p></div>
+    </article>
+    <article class="panel">
+      <picture><source media="(prefers-reduced-motion: reduce)" srcset="media/tour-still.png"><source srcset="media/tour.webp" type="image/webp"><img src="media/tour.gif" alt="SafeForWork Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switch, then it hides" loading="lazy"></picture>
+      <div><span class="tag">05</span><h3>Yalnızca sayfa</h3>
+      <p>Araç çubuğu üst kenarda bekler, imleç oraya gelince kayarak iner. Geri kalan zamanda görünen tek şey sayfadır.</p></div>
+    </article>
+  </div>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report>Sorun bildir</a></p>
+  <p class="fine">Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.</p>
+  <p class="fine">Başlık yazı tipi Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

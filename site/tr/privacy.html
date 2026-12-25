@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Written by scripts/site-build.js from ../privacy.html: change that one. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFW Browser gizlilik: bedava VPN, güvenli DNS, WebRTC koruması</title>
+<meta name="description" content="VPN açıkken tarayıcının trafiği ilk sayfa açılmadan önce Cloudflare WARP ya da Tor'dan geçer. Güvenli DNS, WebRTC koruması, sistemin anahtar deposunda şifreler.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/tr/privacy.html">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/privacy.html">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/privacy.html">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/privacy.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/tr/privacy.html">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="SFW Browser gizlilik: bedava VPN, güvenli DNS, WebRTC koruması">
+<meta property="og:description" content="VPN açıkken tarayıcının trafiği ilk sayfa açılmadan önce Cloudflare WARP ya da Tor'dan geçer. Güvenli DNS, WebRTC koruması, sistemin anahtar deposunda şifreler.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="tr/"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="tr/how-it-hides.html">Nasıl Çalışır</a>
+    <a href="tr/features.html">Özellikler</a>
+    <a href="tr/privacy.html" aria-current="page">Gizlilik</a>
+    <a href="tr/download.html">İndir</a>
+    <a href="tr/changelog.html">Sürüm notları</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section id="privacy" class="band">
+  <p class="eyebrow">Gizlilik</p>
+  <h1>Ofis ağınız <span class="grad">hangi sitelere girdiğinizi göremez</span></h1>
+  <p class="sub">VPN açıkken tarayıcının trafiği daha ilk sayfa açılmadan tünele girer; ofis ağı yalnızca Cloudflare'e (ya da Tor'a) giden bir bağlantı görür. Tünel bağlanırken ya da yeniden bağlanırken sayfalar onu bekler, etrafından dolanmaz. VPN'i kalkan panelinden kapatırsanız sayfalar doğrudan açılır.</p>
+  <div class="flow">
+    <div class="node"><b>SFWB</b><span>sadece tarayıcı</span></div>
+    <i class="wire"></i>
+    <div class="node hot"><b>WARP</b><span>veya Tor</span></div>
+    <i class="wire"></i>
+    <div class="node"><b>Site</b><span>Cloudflare adresini görür</span></div>
+  </div>
+  <ul class="facts">
+    <li><b>Güvenli DNS</b> <span>DNS over HTTPS (varsayılan AdGuard DNS); ağınızın DNS'i ve DNS tabanlı engeller devreye girmez.</span></li>
+    <li><b>Engellenen port</b> <span>Ağ WARP'ın portunu engellerse diğer port ve adresler denenir; kopan tünel kendiliğinden yeniden bağlanır.</span></li>
+    <li><b>WebRTC</b> <span>VPN açıkken WebRTC tünelin etrafından dolaşamaz: Windows ve Linux'ta UDP trafiği tünelin dışına çıkmaz, macOS'ta sayfalara STUN ve TURN sunucusu verilmez. Böylece siteler gerçek genel IP adresinizi WebRTC ile de öğrenemez. VPN açılmadan önce yüklenen sayfalar için sayfayı yenileyin.</span></li>
+    <li><b>İndirmeler</b> <span>Fast Downloads eklentisi indirmeleri sayfalarla aynı yoldan, VPN tünelinden geçirir; tünel yokken bekletir. Torrent varsayılan olarak kapalıdır: açarsanız eşler size doğrudan bağlanır ve gerçek adresinizi görür. Tor seçiliyken torrent hiç çalışmaz. Video Downloader da aynı yolu kullanır; ilk açışınızda yardımcı programlarını GitHub'dan indirir.</span></li>
+    <li><b>Güncellemeler</b> <span>Tarayıcı açılışta ve altı saatte bir GitHub'a yeni sürüm olup olmadığını sorar. Bu istek de sayfalarla aynı yoldan, VPN'den geçer; sizin hakkınızda bir şey göndermez. Her güncellemenin imzası kurulmadan önce doğrulanır. Ayarlardan kapatabilirsiniz.</span></li>
+    <li><b>Kaldığınız yer</b> <span>Yalnızca bilgisayarınızda tutulur: adresin özeti, videonun uzunluğu ve kaldığınız saniye. Dosyada site adı geçmez, gizli sekmelerden hiçbir şey yazılmaz, geçmişi temizleyince silinir. Video+ player panelinden kapatabilirsiniz.</span></li>
+    <li><b>Gizli sekmeler</b> <span>Geçmişe ve kayıtlı oturuma yazılmaz; çerezleri ve site verileri yalnızca bellekte durur, son gizli sekme kapanınca silinir. Tek istisna: Video Downloader ile video kaydederken sayfanın çerezleri geçici bir dosyayla yardımcı programa verilir, iş bitince dosya silinir. İndirdiğiniz dosyalar ve eklediğiniz yer imleri kalır.</span></li>
+    <li><b>Sınırlar</b> <span>Şirketiniz bilgisayarın kendisine izleme yazılımı kurduysa hiçbir tarayıcı onun gözünden kaçamaz. SFW Browser ağdan ve ekran paylaşımından saklar, bilgisayarın içinden değil.</span></li>
+    <li><b>Şifreler</b> <span>Sistemin anahtar deposunda (Keychain, DPAPI, Linux keyring) saklanır.</span></li>
+  </ul>
+
+  <h2 class="sec">Bu web sitesi</h2>
+  <ul class="facts">
+    <li><b>Ziyaretler</b> <span>IP adresinizin, her gün değişen rastgele bir tuzla alınmış özetiyle sayılır. Çerez yok, IP adresi saklanmaz; özetler 48 saat içinde silinir. Do Not Track ya da Global Privacy Control açıksa hiçbir şey sayılmaz.</span></li>
+    <li><b>İndirmeler</b> <span>Sayılar GitHub'ın sürüm istatistiklerinden okunur.</span></li>
+    <li><b>Sorun bildirimleri</b> <span>Yazdığınız mesaj, verirseniz e-posta adresiniz, işaretlerseniz sayfa adresi, uygulama sürümü, işletim sisteminiz ve tarayıcınızın kullanıcı aracısı (user agent) Resend üzerinden e-postayla gönderilir.</span></li>
+    <li><b>Barındırma</b> <span>Site Vercel'de çalışır; Vercel standart istek kayıtlarını tutar.</span></li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report>Sorun bildir</a></p>
+  <p class="fine">Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.</p>
+  <p class="fine">Başlık yazı tipi Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

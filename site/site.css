@@ -122,6 +122,13 @@ h3 { font-size: 20px; font-weight: 750; letter-spacing: -.02em; margin: 6px 0 8p
 .ways-read { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
 .ways-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 
+.faq details { border-top: 1px solid var(--line); max-width: 860px; }
+.faq h2 { margin-bottom: 26px; }
+.faq summary { font-weight: 700; font-size: 18px; padding: 16px 4px; cursor: pointer; }
+.faq summary:hover { color: var(--a2); }
+.faq summary:focus-visible { outline: 2px solid var(--a2); outline-offset: -2px; border-radius: 6px; }
+.faq details p { margin: 0 4px 20px; color: var(--soft); max-width: 44em; }
+
 footer { margin-top: 120px; padding: 30px max(24px, calc(50% - 620px)) 50px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
 footer p { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
 footer a { color: var(--soft); }

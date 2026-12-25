@@ -2,10 +2,10 @@
   <a href="https://sfwbrowser.vercel.app"><img src="docs/sfwb-loop.gif" alt="SFWB logo: a chameleon walks in front of the SFWB wordmark, turns to look at you and changes from skin to frosted glass" width="660"></a>
 </p>
 
-<h1 align="center">SafeForWork Browser</h1>
+<h1 align="center">SFW Browser</h1>
 
 <p align="center">
-  <b>A see-through browser for the corner of your screen.</b><br>
+  <b>Safe for Work Browser: a see-through browser for the corner of your screen.</b><br>
   Only the page shows. Fade it over your work, keep it on top, and make it vanish with one key.
 </p>
 
@@ -39,7 +39,7 @@
 A normal browser window is loud: tabs, an address bar, bookmarks, a bright frame. Put a video or an article in
 the corner of your screen and it takes over the room.
 
-SafeForWork Browser shows the page and nothing else. The toolbar waits at the top edge until your pointer gets
+SFW Browser (SafeForWork Browser, SFWB) shows the page and nothing else. The toolbar waits at the top edge until your pointer gets
 there. The whole window can fade until the spreadsheet behind it shows through, stay above every other window, and
 disappear with one key when someone walks up. Its traffic goes through a free VPN, and ads are blocked before they
 load.

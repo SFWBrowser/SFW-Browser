@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Written by scripts/site-build.js from ../changelog.html: change that one. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFW Browser sürüm notları: her sürümde neler değişti</title>
+<meta name="description" content="SFW Browser'ın her sürümünde neler değişti, en yenisi en üstte.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/tr/changelog.html">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/changelog.html">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/changelog.html">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/changelog.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/tr/changelog.html">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="SFW Browser sürüm notları: her sürümde neler değişti">
+<meta property="og:description" content="SFW Browser'ın her sürümünde neler değişti, en yenisi en üstte.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="tr/"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="tr/how-it-hides.html">Nasıl Çalışır</a>
+    <a href="tr/features.html">Özellikler</a>
+    <a href="tr/privacy.html">Gizlilik</a>
+    <a href="tr/download.html">İndir</a>
+    <a href="tr/changelog.html" aria-current="page">Sürüm notları</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section id="changelog" class="band log">
+  <p class="eyebrow">Sürüm notları</p>
+  <h1>Neler <span class="grad">değişti</span></h1>
+  <p class="sub">Her sürümde gelenler, en yenisi en üstte. İndirmeler ve tüm dosyalar GitHub'daki sürüm sayfasında.</p>
+  <article>
+    <p class="when"><time datetime="2026-12-25">2026-12-25</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.9.0">GitHub</a></p>
+    <h2><span class="ver">v0.9.0</span> <span>Video+ player</span></h2>
+    <ul>
+      <li>Yeni resmi eklenti Video+ player, varsayılan olarak açık. Simgesi kalkanın yanında, bütün ayarları kendi panelinde.</li>
+      <li>Havada duran medya tuşları: oynat, geri, ileri, sessiz, ses. İstediklerinizi seçin, her birini istediğiniz yere sürükleyin, imleç üstündeyken ve değilken ne kadar silik duracaklarını ayarlayın. Yalnızca izlediğiniz videoda çalışırlar.</li>
+      <li>Yeniden açtığınız video kaldığınız yerden sürüyor. Geçmişi temizleyince unutulur, gizli sekmelerde hiç tutulmaz.</li>
+      <li>Sitenin “introyu atla” düğmesine sizin yerinize basıyor, isterseniz bölüm bitince sonrakini açıyor.</li>
+      <li>Her sekme için 0,25 ile 3 kat arası hız.</li>
+      <li>Üç kademeli arka plan gürültüsü temizliği ve sessiz yerleri geçme. macOS'ta gürültü temizliği çoğu yayın oynatıcısında çalışmıyor, sessiz yerleri geçme de henüz yok.</li>
+      <li>Düzeltildi (macOS 27): “ekran paylaşımından gizle” kapatılıp yeniden açılınca, açık olan pencereler ekran paylaşımında görünmeye devam edebiliyordu.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-25">2026-12-25</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.8.0">GitHub</a></p>
+    <h2><span class="ver">v0.8.0</span> <span>Daha iyi saklanıyor</span></h2>
+    <ul>
+      <li>Tıklamalar içinden geçsin: saydamlık panelinden açın, pencere üstte dururken tıklamalar arkadaki uygulamaya gitsin. Yalnızca saydamlık düğmesi tıklanabilir kalıyor, oradan kapatıyorsunuz.</li>
+      <li>İmleç üstündeyken başka bir saydamlık seçebiliyorsunuz. (macOS ve Windows)</li>
+      <li>Kılık değiştirme: Ayarlar'daki panik tuşu bölümünden başka bir simge ve ad seçin. Panik tuşuna basınca ya da her zaman. Dört hazır simge var, kendi resminizi de kullanabilirsiniz.</li>
+      <li>Ses başka bir çıkışa geçince, örneğin kulaklık çıkınca, oynayanlar duruyor. Ayarlar'dan kapatılabilir.</li>
+      <li>Düzeltildi: kayıtlı şifre listesi, kullanıcı adı ve şifre alanları arasında geçerken artık kapanmıyor.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-23">2026-12-23</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.7.0">GitHub</a></p>
+    <h2><span class="ver">v0.7.0</span> <span>Kendini güncelliyor, gizli sekme açıyor</span></h2>
+    <ul>
+      <li>Otomatik güncelleme: yeni sürüm çıkınca tarayıcı açılırken onu kurup sekmelerinizle geri geliyor. O sırada kullanıyorsanız bir sonraki açılışı bekliyor.</li>
+      <li>Ctrl/⌘+Shift+N ile gizli sekme: geçmişe yazılmıyor, sonuncusu kapanınca çerezleri de gidiyor. Diğer sekmeler gibi VPN&#x27;den geçiyor.</li>
+      <li>İsterseniz Ayarlar&#x27;dan panik tuşunun gizli sekmeleri de kapatmasını seçebilirsiniz. Kapananlar geri gelmiyor.</li>
+      <li>Düzeltildi: Video Downloader&#x27;ın butonu artık YouTube gibi katı sitelerde ve eklentiyi açtığınızda zaten açık olan sayfalarda da çıkıyor.</li>
+      <li>Düzeltildi: kayıtlı şifre listesi artık sıkı güvenlik kuralları olan sitelerde de açılıyor.</li>
+      <li>Düzeltildi: VPN bağlandığı anda sayfa yüklenirken tarayıcı nadiren çökebiliyordu. (Windows ve Linux)</li>
+      <li>0.6.0 ve öncesi kendini güncelleyemiyor, bu sürümü elle kurun. Sonrakiler kendiliğinden gelecek.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-22">2026-12-22</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.6.0">GitHub</a></p>
+    <h2><span class="ver">v0.6.0</span> <span>Videoyu indir, sonra izle</span></h2>
+    <ul>
+      <li>İkinci resmi eklenti Video Downloader: oynayan videonun üstüne gelin, “Download video”ya basın, kaliteyi seçin.</li>
+      <li>İnen videolar eklentinin panelinde duruyor, internet yokken de oynuyor.</li>
+      <li>Siz açana kadar kapalı. İlk açılışta iki yardımcısını, yt-dlp ve FFmpeg&#x27;i (73-99 MB) indirip kullanmadan önce doğruluyor; uygulamanın kendisi küçük kalıyor.</li>
+      <li>Videolar da sayfalar gibi VPN&#x27;den geçiyor, VPN yokken bekliyor.</li>
+      <li>Düzeltildi: 0.4.0-0.5.1 Mac indirmelerinde Cloudflare WARP parçası eksikti. VPN hiç bağlanmıyor, sayfalar siz VPN'i kapatana kadar bekliyordu. O sürümlerden birini kullanıyorsanız güncelleyin. (macOS)</li>
+      <li>Netflix gibi korumalı (DRM) videolar kaydedilemiyor, bazı sitelerde de çalışmayabilir.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-18">2026-12-18</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.5.1">GitHub</a></p>
+    <h2><span class="ver">v0.5.1</span> <span>Daha hızlı, daha sağlam</span></h2>
+    <ul>
+      <li>VPN ne kadar oyalanırsa oyalansın pencere ve panik tuşu anında hazır. Sayfalar tüneli bekler, tünel gelince kendiliğinden açılır. (macOS)</li>
+      <li>Güvenli DNS&#x27;i engelleyen ağlarda siteler artık tek tek 6 saniye beklemiyor. (macOS)</li>
+      <li>VPN açıkken engelli reklam sunucuları 20 saniye takılmak yerine anında düşüyor. (macOS)</li>
+      <li>Uykudan uyanınca VPN 30 saniye yerine yaklaşık 4 saniyede geri geliyor.</li>
+      <li>20 sekmeyle açılış 2,1 GB yerine yaklaşık 0,6 GB: sekme ancak siz açınca yükleniyor. (Windows, Linux)</li>
+      <li>Başlığı durmadan değişen bir sekme artık geçmişinizi doldurmuyor. (Windows, Linux)</li>
+      <li>Arka planda daha az iş: altyazılar, reklam atlama ve sekme çubuğu işlemciyi neredeyse hiç yormuyor.</li>
+      <li>Bozulan bir yer imi ya da geçmiş dosyası üzerine yazılmıyor, kenara kaydediliyor.</li>
+      <li>Windows ve Linux indirmeleri küçüldü.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-18">2026-12-18</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.5.0">GitHub</a></p>
+    <h2><span class="ver">v0.5.0</span> <span>Eklentiler ve hızlı indirme</span></h2>
+    <ul>
+      <li>Açma kapama düğmeleri ve ayarlarıyla Eklentiler sayfası; eklentiler kalkanın yanında bir ikon ve küçük bir panel alıyor.</li>
+      <li>İlk resmi eklenti Fast Downloads: indirmeler parçalara bölünür, duraklatılıp sürdürülebilir (uygulamayı kapatsanız bile) ve VPN&#x27;den geçer. Torrent isteğe bağlı: açarsanız eşler gerçek adresinizi görür, Tor üzerinden hiç çalışmaz.</li>
+      <li>Ekran paylaşımında ve kayıtlarda gizlenme. (macOS, Windows)</li>
+      <li>Geçmiş ve İndirilenler sayfaları yeni macOS sürümlerinde yeniden açılıyor.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.2">GitHub</a></p>
+    <h2><span class="ver">v0.4.2</span> <span>Sıkı güvenlik</span></h2>
+    <ul>
+      <li>VPN artık açık kapı bırakmıyor: tünel düşerse sayfalar etrafından dolaşmak yerine bekliyor.</li>
+      <li>Site adları tünelin içinde çözülüyor, WebRTC adresinizi ele veremiyor, macOS 13&#x27;te VPN "bağlandı" numarası yapmak yerine macOS 14 gerektiğini söylüyor. (macOS)</li>
+      <li>Siteler kameranızı, mikrofonunuzu, bildirimleri kullanamıyor, başka uygulama açamıyor. (Windows, Linux)</li>
+      <li>Panik açılır panelleri, diyalogları ve diğer pencereleri de gizliyor; pencere başlığı sayfayı hiç göstermiyor. Geri dönünce her şey bıraktığınız gibi.</li>
+      <li>https sitesi için kaydedilen şifreler http sayfalarında önerilmiyor; şifreleri dışa aktarmak Mac şifrenizi ya da Touch ID&#x27;yi istiyor.</li>
+      <li>⌘H uygulamayı gizliyor, Geçmiş ⌘Y&#x27;ye taşındı. (macOS)</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.1">GitHub</a></p>
+    <h2><span class="ver">v0.4.1</span> <span>Sorun bildir</span></h2>
+    <ul>
+      <li>Uygulamalarda ve bu sitede Sorun bildir. Doğrudan bize mail olarak gelir, isterseniz GitHub&#x27;a da bildirebilirsiniz.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-17">2026-12-17</time> · <a href="https://github.com/SFWBrowser/SFW-Browser/releases/tag/v0.4.0">GitHub</a></p>
+    <h2><span class="ver">v0.4.0</span> <span>Yeni görünüm</span></h2>
+    <ul>
+      <li>Klasörlü yer imleri çubuğu ve “Bookmark Manager”.</li>
+      <li>Kalkan paneli: reklam engelleyici, VPN ve güvenli DNS tek yerde.</li>
+      <li>Pencere solarken altyazılar opak kalıyor.</li>
+      <li>Dock&#x27;a gizlenirken pencere önce tek bir noktaya küçülüyor, Dock animasyonu hiçbir şey göstermiyor. (macOS)</li>
+      <li>Yeni uygulama ikonu ve bukalemunlu logo.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-16">2026-12-16</time></p>
+    <h2><span class="ver">v0.3</span> <span>Herkese VPN</span></h2>
+    <ul>
+      <li>Dahili VPN Windows ve Linux&#x27;a geldi: varsayılan Cloudflare WARP, isterseniz Tor.</li>
+      <li>WARP tünelin gerçekten trafik taşıdığını kontrol ediyor, bir port engelliyse başkasını deniyor, düşerse yeniden bağlanıyor.</li>
+    </ul>
+  </article>
+  <article>
+    <p class="when"><time datetime="2026-12-16">2026-12-16</time></p>
+    <h2><span>Her şey böyle başladı</span></h2>
+    <ul>
+      <li>Saydamlık kaydırıcısıyla her şeyin üstünde duran şeffaf bir tarayıcı.</li>
+      <li>Panik tuşu: küçült, pencereyi başka bir sayfayla ört ya da kapat.</li>
+      <li>Pencereyi dolduran video, Chrome kısayollu sekmeler ve diğer tarayıcılardan içe aktarma.</li>
+      <li>Mac uygulamasının yanına Windows ve Linux uygulamaları.</li>
+    </ul>
+  </article>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report>Sorun bildir</a></p>
+  <p class="fine">Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.</p>
+  <p class="fine">Başlık yazı tipi Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

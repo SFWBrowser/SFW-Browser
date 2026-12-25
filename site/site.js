@@ -92,7 +92,13 @@ function setLang(l) {
   showOS();
   showStats();
 }
-document.getElementById('lang').onclick = () => setLang(document.documentElement.lang === 'tr' ? 'en' : 'tr');
+// The pages under /tr/ (scripts/site-build.js writes them, for search engines and shared links) are Turkish for good: EN leads to the English page.
+const TR_PAGE = document.documentElement.lang === 'tr';
+document.getElementById('lang').onclick = () => {
+  if (!TR_PAGE) return setLang(document.documentElement.lang === 'tr' ? 'en' : 'tr');
+  save('localStorage', 'lang', 'en');
+  location.href = location.pathname.replace(/^\/tr/, '') + location.hash;
+};
 
 // The visitor's system, for the hero button and the highlighted card. Each page has only some of these, so lookups are guarded.
 const ua = navigator.userAgent;
@@ -209,4 +215,4 @@ form.addEventListener('submit', async e => {
   view(error ? 'failed' : 'sent');
 });
 
-setLang(load('localStorage', 'lang') || (navigator.language.startsWith('tr') ? 'tr' : 'en'));
+setLang(TR_PAGE ? 'tr' : load('localStorage', 'lang') || (navigator.language.startsWith('tr') ? 'tr' : 'en'));

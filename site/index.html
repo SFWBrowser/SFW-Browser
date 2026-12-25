@@ -3,13 +3,17 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title data-tr="Safe for Work Browser: meslektaşınızdan size bir hediye">Safe for Work Browser. For employees, by employee.</title>
-<meta name="description" content="Do you wanna watch your favorite series, movies, animes during boring office hours, but management says no? Or need some Subway Surfers or Minecraft parkour in the corner of your screen to “focus”? Fear not, fellow employee, I got your back." data-tr-content="Ofiste işler bitti ama yönetim dizi izlemenize izin vermiyor mu? Ya da “odaklanmak” için ekranın köşesinde biraz Subway Surfers mı lazım? Dert etmeyin, SFW Browser tam bunun için var.">
+<title data-tr="SFW Browser · Safe for Work Browser: meslektaşınızdan size bir hediye">SFW Browser · Safe for Work Browser. For employees, by employee.</title>
+<meta name="description" content="SFW Browser: see-through, always on top, gone with one panic key. Do you wanna watch your favorite series, movies, animes during boring office hours? I got your back." data-tr-content="SFW Browser: şeffaf, hep üstte, panik tuşuyla anında gizlenir. Ofiste işler bitti ama yönetim dizi izlemenize izin vermiyor mu? Dert etmeyin, tam bunun için var.">
 <link rel="canonical" href="https://sfwbrowser.vercel.app/">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://sfwbrowser.vercel.app/">
-<meta property="og:title" content="SafeForWork Browser: a see-through browser for the corner of your screen">
-<meta property="og:description" content="A see-through browser for the corner of your screen. Free, open source, macOS · Windows · Linux.">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="SFW Browser · Safe for Work Browser. For employees, by employee." data-tr-content="SFW Browser · Safe for Work Browser: meslektaşınızdan size bir hediye">
+<meta property="og:description" content="A see-through browser for the corner of your screen. Free, open source, macOS · Windows · Linux." data-tr-content="SFW Browser: şeffaf, hep üstte, panik tuşuyla anında gizlenir. Ofiste işler bitti ama yönetim dizi izlemenize izin vermiyor mu? Dert etmeyin, tam bunun için var.">
 <meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
@@ -20,6 +24,16 @@
 <link rel="apple-touch-icon" href="media/icon-180.png">
 <link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="site.css">
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@graph": [
+  { "@type": "WebSite", "name": "SFW Browser", "alternateName": ["Safe for Work Browser", "SafeForWork Browser", "SFWB"], "url": "https://sfwbrowser.vercel.app/" },
+  { "@type": "SoftwareApplication", "name": "SFW Browser", "alternateName": ["Safe for Work Browser", "SafeForWork Browser", "SFWB"], "applicationCategory": "BrowserApplication",
+    "operatingSystem": "macOS 13+, Windows 10+, Linux", "url": "https://sfwbrowser.vercel.app/", "downloadUrl": "https://sfwbrowser.vercel.app/download.html",
+    "image": "https://sfwbrowser.vercel.app/media/og.png", "license": "https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE", "isAccessibleForFree": true,
+    "description": "A see-through browser that stays on top of your other windows and hides with one panic key, with a free VPN and an ad blocker.",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }, "sameAs": "https://github.com/SFWBrowser/SFW-Browser" }
+] }
+</script>
 </head>
 <body>
 <header class="nav">
@@ -74,6 +88,14 @@
     <a class="card go" href="privacy.html"><p class="k" data-tr="GİZLİLİK">PRIVACY</p><h3 data-tr="Gizlilik">Privacy</h3><p data-tr="Hesapsız bedava VPN, reklam engelleyicili güvenli DNS ve WebRTC koruması. Torrent destekli, IDM benzeri hızlı indirme ve video indirici.">Free VPN with no account, secure DNS that also blocks ads, and WebRTC protection. IDM-style fast downloads with torrent support, and a video downloader.</p></a>
     <a class="card go" href="download.html"><p class="k" data-tr="İNDİR">DOWNLOAD</p><h3 data-tr="İndir">Download</h3><p data-tr="macOS, Windows ve Linux için son sürüm.">The latest release for macOS, Windows and Linux.</p></a>
   </div>
+</section>
+
+<section class="band faq" id="faq">
+  <h2 data-tr="Merak edilenler">Good questions</h2>
+  <details open><summary data-tr="SFW Browser nedir?">What is SFW Browser?</summary><p data-tr-html="SFW Browser, açık adıyla Safe for Work Browser (SFWB), macOS, Windows ve Linux için ücretsiz ve açık kaynak bir tarayıcı. Penceresi şeffaflaşır, diğer pencerelerin hep üstünde durur ve panik tuşuna basınca ortadan kaybolur. Yani siz çalışırken ekranın köşesinde bir şeyler izleyebilirsiniz.">SFW Browser, short for Safe for Work Browser (SFWB), is a free, open-source browser for macOS, Windows and Linux. Its window can be see-through, stays on top of your other windows and disappears when you press the panic key, so you can watch something in the corner of your screen while you work.</p></details>
+  <details><summary data-tr="NSFW siteleri engelliyor mu?">Does it block NSFW sites?</summary><p data-tr-html="Hayır, içerik filtresi değil, ne açtığınıza karışmaz. Buradaki “safe for work” pencerenin kendisi: zor fark edilir, hemen gizlenir. Engellediği şey reklamlar ve izleyiciler.">No, it isn't a content filter and doesn't judge what you open. “Safe for work” is about the window: hard to notice, quick to hide. What it does block is ads and trackers.</p></details>
+  <details><summary data-tr="Şirketim ne izlediğimi görebilir mi?">Can my company see what I watch?</summary><p data-tr-html="VPN açıkken (varsayılan olarak açık gelir) ofis ağı hangi sitelere girdiğinizi göremez. Bilgisayarın kendisine kurulmuş izleme yazılımı ise görür, arkanızda duran kişi de. Panik tuşu da o kişi için.">With the VPN on, which it is by default, the office network can't see which sites you open. Monitoring software installed on the computer itself still can, and so can whoever is standing behind you. That's what the panic key is for.</p></details>
+  <details><summary data-tr="Gerçekten ücretsiz mi?">Is it really free?</summary><p data-tr-html="Evet. Hesap yok, ücretli sürüm yok. Kodu MIT lisansıyla <a href=&quot;https://github.com/SFWBrowser/SFW-Browser&quot;>GitHub</a>'da.">Yes. No account, no paid version, and the code is on <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> under the MIT license.</p></details>
 </section>
 
 <section class="band call">

@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Written by scripts/site-build.js from ../index.html: change that one. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SFW Browser · Safe for Work Browser: meslektaşınızdan size bir hediye</title>
+<meta name="description" content="SFW Browser: şeffaf, hep üstte, panik tuşuyla anında gizlenir. Ofiste işler bitti ama yönetim dizi izlemenize izin vermiyor mu? Dert etmeyin, tam bunun için var.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/tr/">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/tr/">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="SFW Browser · Safe for Work Browser: meslektaşınızdan size bir hediye">
+<meta property="og:description" content="SFW Browser: şeffaf, hep üstte, panik tuşuyla anında gizlenir. Ofiste işler bitti ama yönetim dizi izlemenize izin vermiyor mu? Dert etmeyin, tam bunun için var.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+<script type="application/ld+json">
+{ "@context": "https://schema.org", "@graph": [
+  { "@type": "WebSite", "name": "SFW Browser", "alternateName": ["Safe for Work Browser", "SafeForWork Browser", "SFWB"], "url": "https://sfwbrowser.vercel.app/" },
+  { "@type": "SoftwareApplication", "name": "SFW Browser", "alternateName": ["Safe for Work Browser", "SafeForWork Browser", "SFWB"], "applicationCategory": "BrowserApplication",
+    "operatingSystem": "macOS 13+, Windows 10+, Linux", "url": "https://sfwbrowser.vercel.app/", "downloadUrl": "https://sfwbrowser.vercel.app/download.html",
+    "image": "https://sfwbrowser.vercel.app/media/og.png", "license": "https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE", "isAccessibleForFree": true,
+    "description": "A see-through browser that stays on top of your other windows and hides with one panic key, with a free VPN and an ad blocker.",
+    "offers": { "@type": "Offer", "price": "0", "priceCurrency": "USD" }, "sameAs": "https://github.com/SFWBrowser/SFW-Browser" }
+] }
+</script>
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="tr/" aria-current="page"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="tr/how-it-hides.html">Nasıl Çalışır</a>
+    <a href="tr/features.html">Özellikler</a>
+    <a href="tr/privacy.html">Gizlilik</a>
+    <a href="tr/download.html">İndir</a>
+    <a href="tr/changelog.html">Sürüm notları</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section class="hero">
+  <figure class="stage">
+    <picture>
+      <source media="(prefers-reduced-motion: reduce)" srcset="media/sfwb-logo.webp" type="image/webp">
+      <!-- the 2.5 MB loop costs phones seconds of LCP: they get the 14 KB still -->
+      <source media="(max-width: 700px)" srcset="media/sfwb-logo.webp" type="image/webp">
+      <source srcset="media/sfwb-loop.webp" type="image/webp">
+      <img src="media/sfwb-logo.png" width="800" height="400" fetchpriority="high"
+        alt="The SFWB logo: a chameleon walks in front of the SFWB wordmark, turns to look at you and changes from skin to frosted glass">
+    </picture>
+  </figure>
+  <div class="hero-text">
+    <p class="eyebrow">Harbi şeffaf tarayıcı, panik butonumuz bile var!</p>
+    <h1>Safe for Work Browser<br><span class="grad">meslektaşınızdan size bir hediye</span></h1>
+    <p class="lead">Siz de ofiste yapacağınız tüm işlerinizi bitirdikten sonra boş boş oturmak yerine <b>favori dizilerinizi, filmlerinizi, animelerinizi</b> izlemek istiyorsunuz ama yönetiminiz <s>izin vermiyor</s> mu? Ya da işinize daha iyi “odaklanmak” için ekranınızın köşesine Minecraft parkur ya da Subway Surfers videosu mu tutturmanız lazım?<br><b>Artık bunları dert etmenize gerek yok!<br>Çünkü SFW Browser'ı tam bu yüzden geliştirdim!</b></p>
+    <div class="cta">
+      <a class="btn primary" id="hero-dl" href="tr/download.html"><span>İndir</span> <span class="os-name"></span></a>
+      <a class="btn" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    </div>
+    <p class="stats" hidden><span class="glass" data-stat-item hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M8 2.5v7.5M4.5 6.8 8 10.2l3.5-3.4M3 13.3h10" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg><b data-stat="downloads"></b> <span>indirme</span></span><span class="glass" data-stat-item hidden><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M1.5 8S4 3.6 8 3.6 14.5 8 14.5 8 12 12.4 8 12.4 1.5 8 1.5 8Z" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><circle cx="8" cy="8" r="2.1" fill="currentColor"/></svg><b data-stat="visitors"></b> <span>ziyaretçi</span></span></p>
+    <p class="meta">SFWB<span data-ver hidden> <b class="ver"></b></span> · MACOS · WINDOWS · LINUX · MIT</p>
+  </div>
+</section>
+
+<section id="install" class="band">
+  <h2>Tek komutla kurun</h2>
+  <p class="sub">Komut son sürümü indirir, dosyanın sağlam olduğunu doğrular ve açılmaya hazır halde kurar. macOS'un ve Windows'un ilk açılıştaki uyarılarıyla uğraşmazsınız.</p>
+  <div data-install><p class="sub"><a href="https://github.com/SFWBrowser/SFW-Browser#install">GitHub</a></p></div>
+</section>
+<section class="band">
+  <p class="eyebrow">Neler SUNUYORUZ</p>
+  <h2>Güvenli, <span class="grad">şeffaf</span>, ücretsiz</h2>
+  <div class="cards four">
+    <a class="card go" href="tr/how-it-hides.html"><p class="k">SAKLANMA (Bukalemun len bu)</p><h3>Nasıl Çalışır</h3><p>Ayarlanabilen saydamlık (altyazılar hariç modu), tıklamaları arkaya geçirme, kılık değiştirme, panik tuşu ile anında gizleme ve “tam ekran” yerine “tam pencere” video modu.</p></a>
+    <a class="card go" href="tr/features.html"><p class="k">BAYA FAYDALI ÖZELLİKLER</p><h3>Özellikler</h3><p>Hep en üstte durabilme, reklam engelleyici, favori tarayıcılarınızdan bilgilerinizi içe aktarma, ;) VPN (Cloudflare, Tor), DNS (AdGuard, Google, Cloudflare ve diğerleri).</p></a>
+    <a class="card go" href="tr/privacy.html"><p class="k">GİZLİLİK</p><h3>Gizlilik</h3><p>Hesapsız bedava VPN, reklam engelleyicili güvenli DNS ve WebRTC koruması. Torrent destekli, IDM benzeri hızlı indirme ve video indirici.</p></a>
+    <a class="card go" href="tr/download.html"><p class="k">İNDİR</p><h3>İndir</h3><p>macOS, Windows ve Linux için son sürüm.</p></a>
+  </div>
+</section>
+
+<section class="band faq" id="faq">
+  <h2>Merak edilenler</h2>
+  <details open><summary>SFW Browser nedir?</summary><p>SFW Browser, açık adıyla Safe for Work Browser (SFWB), macOS, Windows ve Linux için ücretsiz ve açık kaynak bir tarayıcı. Penceresi şeffaflaşır, diğer pencerelerin hep üstünde durur ve panik tuşuna basınca ortadan kaybolur. Yani siz çalışırken ekranın köşesinde bir şeyler izleyebilirsiniz.</p></details>
+  <details><summary>NSFW siteleri engelliyor mu?</summary><p>Hayır, içerik filtresi değil, ne açtığınıza karışmaz. Buradaki “safe for work” pencerenin kendisi: zor fark edilir, hemen gizlenir. Engellediği şey reklamlar ve izleyiciler.</p></details>
+  <details><summary>Şirketim ne izlediğimi görebilir mi?</summary><p>VPN açıkken (varsayılan olarak açık gelir) ofis ağı hangi sitelere girdiğinizi göremez. Bilgisayarın kendisine kurulmuş izleme yazılımı ise görür, arkanızda duran kişi de. Panik tuşu da o kişi için.</p></details>
+  <details><summary>Gerçekten ücretsiz mi?</summary><p>Evet. Hesap yok, ücretli sürüm yok. Kodu MIT lisansıyla <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>'da.</p></details>
+</section>
+
+<section class="band call">
+  <h2><span class="grad">Ücretsiz</span>&nbsp;ve açık kaynak</h2>
+  <p class="sub"><span data-ver hidden><span>Son sürüm:</span> <b class="ver"></b> · </span>macOS · Windows · Linux · MIT</p>
+  <div class="cta"><a class="btn primary" href="tr/download.html">Hemen Şimdi Direkt Hiç Beklemeden İndir</a></div>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report>Sorun bildir</a></p>
+  <p class="fine">Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.</p>
+  <p class="fine">Başlık yazı tipi Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>
