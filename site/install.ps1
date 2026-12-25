@@ -21,8 +21,9 @@
     Write-Host 'Installing'
     $p = Start-Process "$tmp\$name" -ArgumentList '/S', '/currentuser' -Wait -PassThru
     if ($p.ExitCode -ne 0) { throw "The installer ended with code $($p.ExitCode)." }
-    $app = "$env:LOCALAPPDATA\Programs\sfw-browser\SFW Browser.exe"
+    $app = Join-Path ([Environment]::GetFolderPath('Programs')) 'SFW Browser.lnk'
+    if (-not (Test-Path $app)) { throw 'The installer ended without installing.' }
     Write-Host 'SFW Browser is installed. You will find it in the Start menu.'
-    if ($env:SFWB_OPEN -ne '0' -and (Test-Path $app)) { Start-Process $app }
+    if ($env:SFWB_OPEN -ne '0') { Start-Process $app }
   } finally { Remove-Item -Recurse -Force $tmp -ErrorAction SilentlyContinue }
 }

@@ -23,7 +23,7 @@ jobs:
   windows:
     strategy: { fail-fast: false, matrix: { how: [powershell, pwsh, winget, chocolatey] } }
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 12
     env: { SFWB_OPEN: "0" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -35,13 +35,21 @@ jobs:
         shell: pwsh
         run: Get-Content -Raw site/install.ps1 | iex
       - if: matrix.how == 'winget'
+        name: winget reads the files
+        timeout-minutes: 2
         shell: pwsh
         run: |
-          $m = (Get-ChildItem out/winget -Recurse -Filter *.yaml)[0].DirectoryName
           winget --version; winget settings --enable LocalManifestFiles
-          winget validate --manifest $m; if ($LASTEXITCODE) { exit 1 }
-          winget install --manifest $m --accept-package-agreements --accept-source-agreements --disable-interactivity; if ($LASTEXITCODE) { exit 1 }
-          winget list --name "SFW Browser" --accept-source-agreements
+          $m = (Get-ChildItem out/winget -Recurse -Filter *.yaml)[0].DirectoryName; "m=$m" >> $env:GITHUB_ENV
+          winget validate --manifest $m --disable-interactivity; if ($LASTEXITCODE) { exit 1 }
+      - if: matrix.how == 'winget'
+        name: winget installs it
+        timeout-minutes: 5
+        shell: pwsh
+        run: |
+          winget install --manifest $env:m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs; $c = $LASTEXITCODE
+          Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir", "$env:LOCALAPPDATA\Temp\WinGet\defaultState" -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 25
+          if ($c) { exit 1 }
       - if: matrix.how == 'chocolatey'
         shell: pwsh
         run: |
@@ -50,10 +58,10 @@ jobs:
       - name: It is there, and starts
         shell: pwsh
         run: |
-          $app = "$env:LOCALAPPDATA\Programs\sfw-browser\SFW Browser.exe"
-          if (-not (Test-Path $app)) { Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" | Select-Object FullName; throw 'not installed' }
+          $link = Join-Path ([Environment]::GetFolderPath('Programs')) 'SFW Browser.lnk'
+          if (-not (Test-Path $link)) { Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" | Select-Object FullName; throw 'not in the Start menu' }
+          $app = (New-Object -ComObject WScript.Shell).CreateShortcut($link).TargetPath; $app
           (Get-Item $app).VersionInfo.ProductVersion
-          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter '*SFW*' | Select-Object Name
           Start-Process $app; Start-Sleep 20
           $n = @(Get-Process 'SFW Browser' -ErrorAction SilentlyContinue).Count; "processes: $n"; if ($n -lt 2) { throw 'it did not start' }
           Get-Process 'SFW Browser' | Stop-Process -Force; Start-Sleep 2
@@ -61,4 +69,4 @@ jobs:
         shell: pwsh
         run: |
           choco uninstall sfw-browser -y; if ($LASTEXITCODE) { exit 1 }
-          Start-Sleep 5; if (Test-Path "$env:LOCALAPPDATA\Programs\sfw-browser\SFW Browser.exe") { throw 'still there' }
+          Start-Sleep 5; if (Test-Path "$env:LOCALAPPDATA\Programs\SFW Browser\SFW Browser.exe") { throw 'still there' }
