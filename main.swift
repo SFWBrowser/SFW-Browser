@@ -985,6 +985,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         v.navigationDelegate = self
         v.uiDelegate = self
         VideoDownloader.shared.attach(v)
+        VideoPlus.shared.attach(v)
         observers[ObjectIdentifier(v)] = [
             v.observe(\.title) { [weak self, weak v] _, _ in if let v { self?.titleChanged(v) } },
             v.observe(\.url) { [weak self, weak v] _, _ in if v === self?.web { self?.showURL() } },
@@ -1054,6 +1055,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         if !v.isPrivate, let u = heldLoads[id] ?? v.url, u.scheme == "http" || u.scheme == "https" { (NSApp.delegate as? AppDelegate)?.closedTabs.append(u) }
         v.stopLoading()
         v.pauseAllMediaPlayback(completionHandler: nil)
+        VideoPlus.shared.closed(v)
         observers[id] = nil
         tabViews[id] = nil
         heldLoads[id] = nil
@@ -1756,6 +1758,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
     /// A page's process ended (it crashed or used too much memory): the tab reloads when it's the one on screen.
     func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
         stopped.insert(ObjectIdentifier(webView))
+        VideoPlus.shared.closed(webView)
         if webView === web { revive(webView) }
     }
     /// Reloads a stopped page, at most 3 times a minute: a page that keeps stopping waits for a click instead.
@@ -1808,6 +1811,8 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         tabs.forEach { $0.stopLoading(); $0.removeFromSuperview() }
         if tabs.contains(where: \.isPrivate) { app?.privateTabClosed(in: self) }
         app?.controllers.removeAll { $0 === self }
+        tabs.forEach(VideoPlus.shared.closed)
+        VideoPlus.shared.showButtons()
     }
 }
 
@@ -1851,6 +1856,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             DNSProxy.shared.recheck()
         }
         // Pages open once the ad-blocking rules compiled last time are looked up (a moment), so the first page is covered too.
+        VideoPlus.frontTab = { [weak self] in self?.current?.web }
+        VideoPlus.mayFloat = { [weak self] in self.map { !$0.panicked && !$0.controllers.isEmpty } ?? false }
         VideoDownloader.openTab = { [weak self] u in if let c = self?.current { c.addTab(u, at: c.current + 1) } }
         AdBlock.start {
             FastDownloads.shared.start()
@@ -1870,7 +1877,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VideoDownloader.shared.stopAll(); VPN.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VideoDownloader.shared.stopAll(); VideoPlus.shared.save(); VPN.shared.stop() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if panicked { togglePanic() }
         return true
@@ -1885,6 +1892,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         }
         controllers.append(c)
         c.showWindow(nil)
+        VideoPlus.shared.showButtons()
     }
     @objc func newWindow(_ s: Any?) { open([]) }
     /// Once no private tab is open, what they kept in memory goes too. `closing`: a window on its way out.
@@ -1910,12 +1918,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     @objc func clearHistory() {
         let a = NSAlert()
         a.messageText = "Clear history?"
-        a.informativeText = "This clears the list of pages you visited, the list of recently closed tabs, and the saved site icons "
-            + "no bookmark uses. Bookmarks, passwords, cookies and downloads stay."
+        a.informativeText = "This clears the list of pages you visited, the list of recently closed tabs, where you left videos, and the "
+            + "saved site icons no bookmark uses. Bookmarks, passwords, cookies and downloads stay."
         a.addButton(withTitle: "Clear History")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         History.shared.clear()
+        VideoPlus.shared.forget()
         closedTabs = []
         Favicons.clearUnused()
         controllers.forEach { c in c.tabs.filter { $0.url == historyURL }.forEach { $0.loadHTMLString(History.shared.html(), baseURL: historyURL) } }
@@ -1964,12 +1973,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             hiddenByPanic = []
             NSApp.activate(ignoringOtherApps: true)
             controllers.forEach { $0.updateSubtitles(); $0.applyClickThrough() }
+            VideoPlus.shared.showButtons()
             return
         }
         controllers.forEach { $0.subtitles.hide(); $0.throughButton.hide() }   // first, before anything else moves
+        VideoPlus.shared.hideButtons()
         if PanicPrefs.closesPrivate { controllers.forEach { $0.closePrivateTabs() } }
         switch PanicPrefs.action {
         case .quit:
+            VideoPlus.shared.save()
             VPN.shared.stop()
             exit(0)   // at once: no window animations, no prompts
         case .minimize, .cover:

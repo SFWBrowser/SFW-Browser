@@ -1,0 +1,36 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Media button</title>
+<!-- One of Video+ player's floating buttons, in a small window of its own (video-plus.js). A press that moves drags it. -->
+<style>
+  html, body { margin: 0; background: transparent; overflow: hidden; height: 100%; }
+  button { position: absolute; inset: 2px; width: 40px; height: 40px; padding: 0; border: 1px solid #fff3; border-radius: 50%; background: rgba(32, 32, 34, .96); color: #fff;
+    display: grid; place-items: center; opacity: var(--idle, .5); transition: opacity .15s; box-sizing: border-box; }
+  button:hover, button.held { opacity: var(--hover, 1); }
+  button:active { background: rgba(70, 70, 74, .96); }
+  svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+  svg .f { fill: currentColor; }
+  button.none svg { opacity: .4; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } }
+</style></head>
+<body><button id="b"></button>
+<script src="icons.js"></script>
+<script>
+const id = location.search.slice(1), [, name, icon] = MEDIA_BUTTONS.find(b => b[0] === id), b = document.getElementById('b'), ask = op => sfwb.invoke('mediaButton', op);
+function show(s) {
+  if (!s) return;
+  const title = id === 'play' ? (s.playing ? 'Pause' : 'Play') : id === 'mute' && s.muted ? 'Sound on' : name;
+  b.innerHTML = mediaIcon(id === 'play' && s.playing ? MEDIA_PAUSE : id === 'mute' && s.muted ? MEDIA_SOUND : icon);
+  b.title = s.live ? title : title + ': no video is in use';
+  b.setAttribute('aria-label', b.title);
+  b.classList.toggle('none', !s.live);
+  document.body.style.setProperty('--idle', s.opacity);
+  document.body.style.setProperty('--hover', s.hover);
+}
+sfwb.on('button', show);
+ask('look').then(show);
+b.onpointerdown = e => { if (e.button) return; b.setPointerCapture(e.pointerId); b.classList.add('held'); ask('down'); };
+b.onpointermove = e => { if (b.classList.contains('held')) ask('move'); };
+b.onpointerup = () => { if (b.classList.contains('held')) { b.classList.remove('held'); ask('up'); } };
+b.onpointercancel = () => { b.classList.remove('held'); ask('cancel'); };
+</script>
+</body></html>

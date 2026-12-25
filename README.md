@@ -105,6 +105,13 @@ load.
   **Video Downloader**, off by default, puts a Download video button over a playing video, saves it in the quality you
   pick and keeps a library you can watch offline. Turning it on downloads yt-dlp and FFmpeg once (73 to 99 MB). It goes
   through the VPN too. Protected (DRM) videos can't be saved, and some sites don't work with it.
+  **Video+ player**, on by default, goes on where you left a video, presses a site's Skip Intro button for you, changes
+  the speed (0.25 to 3 times), and can go to the next episode, remove background noise and skip silent parts. Its media
+  buttons (play, back, forward, mute, volume) float over every window, each on its own: pick the ones you want in its
+  panel, drag them anywhere, and set how faint they are. They only ever work on the video you're using, never another
+  one. Where you left videos is kept on your computer without the sites' names, never for private tabs, and goes with
+  Clear History. Noise removal needs the player's sound: on the Mac that leaves out most streaming players, and skipping
+  silent parts isn't there yet.
 - **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
   screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
   screen in a way that still shows the window; Linux has no way to do this.
@@ -232,9 +239,10 @@ tests/run-subtitles-test.sh    # opaque subtitles: coordinates, parsing, drawing
 tests/run-report-test.sh       # Report a Problem: GitHub link, JSON, sending to a local stub
 tests/run-plugins-test.sh      # plugins, Fast Downloads and screen-share hiding, offline (./build.sh first)
 tests/run-video-test.sh        # Video Downloader, offline (scripts/video-helpers.sh first)
+tests/run-plus-test.sh         # Video+ player, offline
 tests/run-dns-test.sh          # DNS over HTTPS (needs the internet)
 tests/run-vpn-test.sh          # WARP, Tor and the WebRTC guard end to end (needs the internet; ./build.sh first)
-cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:plugins && npm run test:video && node test/vpn.e2e.js
+cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:plugins && npm run test:video && npm run test:plus && node test/vpn.e2e.js
 ```
 
 ## Known limitations

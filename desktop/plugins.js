@@ -6,7 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const lib = require('./lib');
 
-const OFFICIAL = { 'fast-downloads': require('./fast-downloads'), 'video-downloader': require('./video-downloader') };
+const OFFICIAL = { 'fast-downloads': require('./fast-downloads'), 'video-downloader': require('./video-downloader'), 'video-plus': require('./video-plus') };
 const STORAGE_LIMIT = 1 << 20;   // bytes of JSON a plugin may keep
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.json': 'application/json' };
 
@@ -40,7 +40,9 @@ function start(id) {
     helper: name => host.helper(byId(id).helpers[name]?.[{ win32: 'win', darwin: 'mac' }[process.platform] || process.platform] || name),
     route: host.route, settings: () => settings(id), emit: (e, d) => emit(id, e, d), changed: host.downloadsChanged, uniquePath: host.uniquePath,
     dir: path.join(DIR, id), openTab: host.openTab, pluginsChanged: host.pluginsChanged, setupChanged: pagesChanged,
-    disable: () => { module.exports.setEnabled(id, false); pagesChanged(); },
+    disable: () => { module.exports.setEnabled(id, false); pagesChanged(); }, write: host.write, dataFile: host.dataFile,
+    storage: { get: k => entry(id).storage?.[k], set: (k, v) => { entry(id).storage = { ...entry(id).storage, [k]: v }; save(); } },
+    ...host.forVideoPlus,
   });
 }
 
@@ -97,12 +99,14 @@ ipcMain.handle('sfwb-plugin', async (e, op, ...a) => {
 
 module.exports = {
   init, serve, enabled,
+  /** A file of an official plugin that the browser's own pages use as well. */
+  file: (id, name) => path.join(DIR, id, name),
   /** For the Plugins page. */
   list: () => plugins.map(m => ({ id: m.id, name: m.name, version: m.version, description: m.description, author: m.author, official: m.official,
     enabled: enabled(m.id), icon: icon(m), settings: m.settings.map(d => ({ ...d, value: settings(m.id)[d.key] })),
     setup: enabled(m.id) && m.official ? OFFICIAL[m.id]?.setup?.() ?? null : null })),
   /** For the toolbar: the plugins that are on and have a popup. */
-  toolbar: () => plugins.filter(m => m.popup && enabled(m.id)).map(m => ({ id: m.id, name: m.name, icon: icon(m), popup: m.popup })),
+  toolbar: () => plugins.filter(m => m.popup && enabled(m.id)).map(m => ({ id: m.id, name: m.name, icon: icon(m), popup: m.popup, size: m.popupSize })),
   setEnabled(id, on) {
     if (!byId(id) || enabled(id) === !!on) return;
     entry(id).enabled = !!on;

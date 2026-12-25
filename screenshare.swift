@@ -17,8 +17,8 @@ enum ScreenShare {
         }
     }
     static func apply(_ w: NSWindow) {
-        let want: NSWindow.SharingType = hidden ? .none : .readOnly
-        if w.sharingType != want { w.sharingType = want }
+        // Set every time, without looking: on macOS 27.2 a window hidden once goes on answering .none after it's shared again.
+        w.sharingType = hidden ? .none : .readOnly
     }
     /// Once, at launch.
     static let install: Void = {

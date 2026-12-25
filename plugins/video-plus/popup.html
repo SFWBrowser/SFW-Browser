@@ -1,0 +1,30 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Video+ player</title>
+<link rel="stylesheet" href="popup.css"></head>
+<body>
+<header><h1>Video+ player</h1><p id="now" role="status"></p></header>
+<section>
+  <label class="line" for="rate"><span>Speed</span><button id="normal" class="link" hidden>Back to normal</button><output id="rateOut" for="rate"></output></label>
+  <input id="rate" type="range" min="0.25" max="3" step="0.05">
+</section>
+<section>
+  <label class="row"><span>Go on where I left off</span><input type="checkbox" role="switch" data-key="resume"></label>
+  <label class="row"><span>Skip intros <small>when the site has a button for it</small></span><input type="checkbox" role="switch" data-key="intro"></label>
+  <label class="row"><span>Next episode when one ends</span><input type="checkbox" role="switch" data-key="next"></label>
+  <label class="row"><span>Skip silent parts <small id="notYet" hidden>not on the Mac yet</small></span><input type="checkbox" role="switch" data-key="silence"></label>
+  <div class="row"><span id="noiseLabel">Noise removal</span>
+    <span class="seg" role="radiogroup" aria-labelledby="noiseLabel" id="noise"></span></div>
+  <p id="sound" class="note" hidden></p>
+</section>
+<section>
+  <h2 id="buttonsLabel">Floating buttons</h2>
+  <p class="note">Each one floats on its own over every window. Drag it anywhere.</p>
+  <div id="buttons" role="group" aria-labelledby="buttonsLabel"></div>
+  <label class="line" for="opacity"><span>Opacity</span><output for="opacity"></output></label>
+  <input id="opacity" data-key="opacity" type="range" min="0.1" max="1" step="0.05">
+  <label class="line" for="hover"><span>Opacity under the pointer</span><output for="hover"></output></label>
+  <input id="hover" data-key="hover" type="range" min="0.1" max="1" step="0.05">
+</section>
+<script src="icons.js"></script>
+<script src="popup.js"></script>
+</body></html>

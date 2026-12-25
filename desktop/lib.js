@@ -307,6 +307,7 @@ function pluginManifest(m, folder, official) {
   return {
     id: m.id, name: m.name.trim(), version: String(m.version || ''), description: String(m.description || ''), author: String(m.author || ''),
     official: isOfficial, defaultEnabled: m.defaultEnabled === true, icon: file(m.icon), popup: file(m.popup), permissions, settings,
+    popupSize: [0, 1].map(i => Number.isFinite(m.popupSize?.[i]) ? Math.min(800, Math.max(120, m.popupSize[i])) : [320, 380][i]),
     helpers: isOfficial && m.helpers && typeof m.helpers === 'object' ? m.helpers : {},
   };
 }

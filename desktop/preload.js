@@ -32,8 +32,14 @@ if (location.protocol === 'sfwb-plugin:') {
   if (s.login) handlers.sfwbLogin = { postMessage: msg => ipcRenderer.invoke('sfwb:login', msg) };
   if (s.subs) handlers.sfwbSubs = { postMessage: msg => ipcRenderer.invoke('sfwb:subs', msg) };
   if (s.video) handlers.sfwbVideo = { postMessage: msg => ipcRenderer.invoke('sfwb:video', msg) };
+  // Video+ player: the host answers { off: true } while that plugin is off, so it can be turned on with the page open.
+  if (s.login) handlers.sfwbPlus = { postMessage: msg => ipcRenderer.invoke('sfwb:plus', msg) };
   if (s.login || s.subs || s.video) contextBridge.exposeInIsolatedWorld(LOGIN_WORLD, 'webkit', { messageHandlers: handlers });
-  for (const code of [s.login, s.adskip, s.subs, s.video]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
+  for (const code of [s.login, s.adskip, s.subs, s.video, s.plus]) if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }]);
+  if (s.login) ipcRenderer.on('sfwb:plus', (_e, what, ...a) => {
+    const code = what === 'start' ? a[0] : ['run', 'config', 'next', 'off'].includes(what) ? `window.__sfwbPlus && __sfwbPlus.${what}(${a.map(x => JSON.stringify(x)).join()})` : '';
+    if (code) webFrame.executeJavaScriptInIsolatedWorld(LOGIN_WORLD, [{ code }], what === 'run');   // a press on a button may start a video
+  });
   // Video Downloader turned on or off with the page open: its button comes or goes.
   let bridged = !!s.video;
   ipcRenderer.on('sfwb:videoOn', (_e, code) => {

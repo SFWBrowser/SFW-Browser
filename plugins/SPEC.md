@@ -1,8 +1,8 @@
 # Plugins, version 1
 
 Both apps (macOS in Swift, Windows and Linux in Electron) read the same plugin folders, so one plugin
-works everywhere. Version 1 ships two official plugins, Fast Downloads (aria2) and Video Downloader
-(yt-dlp), and lays the ground for third-party plugins and a catalog later.
+works everywhere. Version 1 ships three official plugins, Fast Downloads (aria2), Video Downloader (yt-dlp) and
+Video+ player, and lays the ground for third-party plugins and a catalog later.
 
 ## Layout
 
@@ -135,6 +135,38 @@ on every window the app opens; Electron `setContentProtection(true)` on every Br
 the switch is greyed out there. The setting notes that
 some apps on recent macOS versions capture the screen in a way that still shows the window. Also a shortcut-free
 menu item and a row in the shield panel.
+
+## Video+ player (id `video-plus`)
+
+On by default. `page.js` runs in every frame of the websites, in a script world of the browser's own, and tells the host
+which video or audio the person uses; its header lists the messages. The host (`videoplus.swift`,
+`desktop/video-plus.js`) keeps one media in use for the whole browser:
+
+- **Which one.** Only a media the person started (a press on it or on its player), or the page's main video playing with
+  sound for a minute or more that isn't an ad, can become the one in use, and something silent never takes over from
+  what is playing. When it goes (its tab closes, the page changes), another chosen one that is playing takes its place;
+  a paused one doesn't, so the buttons never start something else.
+- **Floating buttons** (none until picked): play/pause, back and forward 10 seconds, mute, volume down and up. Each is a
+  small window of its own over all others and on every desktop, never takes the focus, is dragged anywhere and remembers
+  its place. Their opacity and their opacity under the pointer are separate settings. They go with the panic key and with
+  the last browser window.
+- **Going on where it was left** (on): videos of two minutes or more, except live ones and addresses that name a time.
+  Kept in `watched.json`, at most 1000, by a hash of the address, so the file names no site; nothing from private tabs;
+  cleared with the history.
+- **Skip intros** (on): presses the site's own button when one shows over the video. **Next episode** (off): when an
+  episode ends, follows the page's link to the next one. Neither guesses: a site without them is left alone.
+- **Speed**, 0.25 to 3, for each tab. **Skip silent parts** (off): plays them at 4 to 8 times the speed. **Noise removal**
+  (off, 3 levels): a spectral gate on the page's own sound. Both need the sound of the player: Chromium gives it for
+  files of the same site and streaming players, WebKit only for files; protected videos never. Where it isn't given, the
+  panel says so. Skipping silent parts isn't on the Mac: WebKit's playback stops at each change of speed once a page
+  listens to its sound.
+
+## Video+ player popup contract
+
+`sfwb.call('state')` returns `{ media: { title, playing, live, sound } or null, rate, prefs, cannot }`, `sound` one of
+`ok | blocked | asking | null`, `cannot` (Mac only) the names of preferences that don't work there. `set` takes
+`{ key, value }` (a preference), `rate` takes `{ rate }` (the tab in use); both return the same object, and so does the
+`state` event.
 
 ## Fast Downloads popup contract
 

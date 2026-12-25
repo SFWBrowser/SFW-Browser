@@ -1,0 +1,14 @@
+{
+  "id": "video-plus",
+  "name": "Video+ player",
+  "version": "1.0.0",
+  "description": "More control over any video: floating media buttons that stay on top, going on where you left off, skipping intros, the next episode, speed, skipping silent parts and less background noise.",
+  "author": "SFW Browser",
+  "official": true,
+  "defaultEnabled": true,
+  "icon": "icon.svg",
+  "popup": "popup.html",
+  "popupSize": [320, 490],
+  "permissions": [],
+  "settings": []
+}

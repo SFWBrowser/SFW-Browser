@@ -64,7 +64,7 @@
   #starPanel .btns .primary:hover { background: #4b9bef; }
   /* A plugin's popup: its own page in a frame, in a panel that grows out of its icon like the star's. */
   .plug i { width: 15px; height: 15px; background: currentColor; -webkit-mask: var(--src) center / contain no-repeat; }
-  #plugPanel { position: absolute; top: calc(var(--bh) + 2px); width: 320px; max-width: calc(100vw - 12px); height: 380px; box-sizing: border-box;
+  #plugPanel { position: absolute; top: calc(var(--bh) + 2px); width: 320px; max-width: calc(100vw - 12px); height: 380px; max-height: calc(100vh - var(--bh) - 6px); box-sizing: border-box;
     border-radius: 10px; background: rgba(44, 44, 46, .98); border: 1px solid #fff2; box-shadow: 0 8px 24px #0007; overflow: hidden;
     color-scheme: dark; transform-origin: var(--ox) var(--oy); }
   #plugPanel:not(.anim) { visibility: hidden; }
@@ -243,7 +243,7 @@ const report = () => {
   $('opacity').setAttribute('aria-expanded', !pop.hidden);
   star.setAttribute('aria-expanded', !starPanel.hidden);
   // A panel's full height, even while it is cut short by the view; the main process keeps it within the window.
-  const need = p => p.offsetTop + p.offsetHeight + p.scrollHeight - p.clientHeight + 36;
+  const need = p => p.offsetTop + (p === plugPanel ? parseFloat(p.style.height) : p.offsetHeight + p.scrollHeight - p.clientHeight) + 36;
   // Focus counts while it shows (the keyboard put it there): a button clicked with the mouse doesn't keep the bar.
   const focused = document.hasFocus() && document.activeElement !== document.body && document.activeElement?.matches(':focus-visible');
   return call('barState', { busy: focused || open.length > 0 || dragId !== null,
@@ -383,6 +383,7 @@ async function openPlugin(p, b, keyboard) {
   plugPanel.setAttribute('aria-label', p.name);
   plugFrame.src = `sfwb-plugin://${p.id}/${p.popup}`;
   plugPanel.classList.remove('anim');
+  [plugPanel.style.width, plugPanel.style.height] = p.size.map(n => n + 'px');
   plugPanel.hidden = false;
   const r = b.getBoundingClientRect(), left = Math.max(6, Math.min(innerWidth - plugPanel.offsetWidth - 6, r.right + 8 - plugPanel.offsetWidth));
   plugPanel.style.left = left + 'px';

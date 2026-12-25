@@ -293,6 +293,7 @@ check(wait { Downloads.shared.items.count == builtinNow + 1 && Downloads.shared.
 check(wait { fd.running }, "on again")
 
 // MARK: toolbar popup
+P.setEnabled("video-plus", false)   // on by default; it has its own test (run-plus-test.sh)
 let barWin = NSWindow(contentRect: NSRect(x: -10000, y: -9000, width: 420, height: 60), styleMask: [.titled], backing: .buffered, defer: false)
 barWin.isReleasedWhenClosed = false
 let bar = PluginBar()
@@ -349,7 +350,7 @@ bar.buttons[0].performClick(nil)
 wait { pop()?.isShown == true }
 ScreenShare.hidden = true
 check(mine().allSatisfy { $0.sharingType == .none } && popup.view.window?.sharingType == NSWindow.SharingType.none, "on: every open window and popover, at once")
-let panel = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 100, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+let panel = NSPanel(contentRect: NSRect(x: -10000, y: -8500, width: 100, height: 60), styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
 win.addChildWindow(panel, ordered: .above)
 panel.order(.above, relativeTo: win.windowNumber)
 let later = NSWindow(contentRect: NSRect(x: -10000, y: -9500, width: 200, height: 100), styleMask: [.titled], backing: .buffered, defer: false)
@@ -371,8 +372,28 @@ check(where_.dli_fname.map { String(cString: $0) } == CommandLine.arguments[0] |
 let info = (CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] ?? [])
     .filter { ($0[kCGWindowOwnerPID as String] as? Int32) == getpid() }
 check(!info.isEmpty && info.allSatisfy { ($0[kCGWindowSharingState as String] as? Int) == 0 }, "the window server shares none of them (\(info.count) windows)")
+/// How many of the app's windows a screenshot really shows. Neither the windows nor the window list can be asked: on macOS
+/// 27.2 both keep an old answer once a window was hidden and shared again.
+typealias Shoot = @convention(c) (CGRect, UInt32, UInt32, UInt32) -> Unmanaged<CGImage>?
+let shoot = unsafeBitCast(dlsym(dlopen(nil, RTLD_LAZY), "CGWindowListCreateImage"), to: Shoot.self)   // of the app's own windows: needs no permission
+func seen() -> Int {
+    let far = mine().filter { w in !NSScreen.screens.contains { $0.frame.intersects(w.frame) } }   // the others stay transparent and aren't asked
+    far.forEach { $0.alphaValue = 1 }
+    wait(0.4) { false }
+    return far.filter { w in
+        guard let i = shoot(.null, 8, UInt32(w.windowNumber), 1)?.takeRetainedValue() else { return false }
+        let r = NSBitmapImageRep(cgImage: i)
+        return stride(from: 4, to: i.width, by: 9).contains { (r.colorAt(x: $0, y: i.height / 2)?.alphaComponent ?? 0) > 0.05 }
+    }.count
+}
+check(seen() == 0, "no screenshot shows one")
+for round in 1...2 {
+    ScreenShare.hidden = false
+    check(seen() > 0, "off again: shared again (\(round))")
+    ScreenShare.hidden = true
+    check(seen() == 0, "on again: hidden again (\(round))")
+}
 ScreenShare.hidden = false
-check(mine().allSatisfy { $0.sharingType == .readOnly }, "off again: shared again")
 
 fd.stopNow()
 defaults.removePersistentDomain(forName: "sfwb-plugins-test")

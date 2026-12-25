@@ -341,6 +341,7 @@ class Win {
     this.layout();
     hiding.apply(S, wins, panicked, this);
     this.win.show();
+    plugins.official('video-plus')?.floatChanged();
   }
 
   get tab() { return this.tabs[this.current]; }
@@ -790,7 +791,7 @@ class Win {
   barState({ busy, height }) {
     this.barBusy = !!busy;
     const base = this.baseHeight();
-    const h = Math.max(base, Math.min(480, this.win.getContentBounds().height, Number(height) || base));   // room for the open panels
+    const h = Math.max(base, Math.min(620, this.win.getContentBounds().height, Number(height) || base));   // room for the open panels
     if (h !== this.barHeight) { this.barHeight = h; this.layout(); }
   }
 
@@ -961,6 +962,7 @@ class Win {
     clearTimeout(this.hideTimer);
     for (const v of [...this.tabs, this.bar, this.find, this.readyCover, this.cover]) if (v?.webContents && !v.webContents.isDestroyed()) v.webContents.close();
     wins.delete(this);
+    plugins.official('video-plus')?.floatChanged();   // with no window left they go, and the app can end
     privateTabClosed();
     if (lastWin === this) lastWin = [...wins].pop() || null;
   }
@@ -990,6 +992,7 @@ function pauseMedia(wc) {
 function togglePanic() {
   if (panicked) {
     panicked = false;
+    plugins.official('video-plus')?.floatChanged();
     hiding.apply(S, wins, false);
     for (const w of wins) {
       clearTimeout(w.minimizeTimer);
@@ -1008,6 +1011,7 @@ function togglePanic() {
   const action = S.panicAction || 'minimize';
   if (action === 'quit') { try { plugins.stopAll(); vpn.stop(); for (const w of wins) w.saveSession(true); flush(); } finally { app.exit(0); } return; }   // at once: no prompts
   panicked = true;
+  plugins.official('video-plus')?.floatChanged();
   hiding.apply(S, wins, true);
   for (const w of wins) {
     for (const t of w.tabs) if (t.webContents) { pauseMedia(t.webContents); t.webContents.setAudioMuted(true); }
@@ -1256,6 +1260,7 @@ const api = {
   opacityClosed: ({ w }) => w.previewDone(),
   throughOpen: ({ w }, on) => w.openThrough(!!on),
   soundCheck: () => { checkSound?.(); },
+  mediaButton: ({ e }, op) => plugins.official('video-plus')?.button(e.sender, op) ?? null,
   togglePin: ({ w }) => w.togglePin(),
   tabMenu: ({ w }) => w.tabMenu(),
   barState: ({ w }, s) => w.barState(s || {}),
@@ -1268,7 +1273,7 @@ const api = {
   closeFind: ({ w }) => w.closeFind(),
   // history, bookmarks, downloads
   history: () => store.history.slice().reverse(),
-  clearHistory: () => { store.history = []; dirty('history'); },
+  clearHistory: () => { store.history = []; dirty('history'); plugins.official('video-plus')?.forget(); },
   // bookmarks: the bar, the star's panel and the bookmark manager
   bookmarks: () => store.bookmarks,
   bookmarkPage: ({ w }) => w.bookmarkPage(),
@@ -1404,7 +1409,14 @@ ipcMain.on('sfwb:scripts', e => {
   const web = /^https?:/.test(f?.origin || '') && owner.has(e.sender);
   e.returnValue = { fill: SCRIPTS.fill, login: web ? SCRIPTS.login : null,
     adskip: web && !f.parent && adblock.activeFor(url) ? SCRIPTS.adskip : null, subs: web ? SCRIPTS.subs : null,
-    video: web ? plugins.official('video-downloader')?.script() ?? null : null };
+    video: web ? plugins.official('video-downloader')?.script() ?? null : null,
+    plus: web ? plugins.official('video-plus')?.script() ?? null : null };
+});
+
+// Video+ player (plugins/video-plus/page.js), in a tab's frame.
+ipcMain.handle('sfwb:plus', (e, msg) => {
+  if (!owner.has(e.sender)) throw new Error('refused');
+  return plugins.official('video-plus')?.page(e.senderFrame, e.sender, msg) ?? { off: true };
 });
 
 // Video Downloader's button (plugins/video-downloader/page.js), in a tab's frame. The plugin answers for the frame's real
@@ -1457,7 +1469,7 @@ function servePage(req) {
   const u = new URL(req.url);
   if (u.host === 'offline') return plugins.official('video-downloader')?.serve(req) ?? new Response('Not found', { status: 404 });
   const name = u.pathname.length > 1 ? path.basename(u.pathname) : (u.host === 'history' ? 'list' : u.host) + '.html';
-  const f = path.join(__dirname, 'pages', name);
+  const f = name === 'icons.js' ? plugins.file('video-plus', name) : path.join(__dirname, 'pages', name);
   if (!fs.existsSync(f)) return new Response('Not found', { status: 404 });
   return new Response(fs.readFileSync(f), { headers: {
     'content-type': TYPES[path.extname(f)] || 'application/octet-stream',
@@ -1507,6 +1519,21 @@ else {
       route: () => lib.helperRoute(vpn.off(), vpn.httpPort(), S.vpn || 'warp'),
       isToolbar: wc => [...wins].some(w => w.bar.webContents === wc),
       closePopup: wc => wc.send('sfwb:closePlugin'),
+      dataFile: file,
+      forVideoPlus: {
+        frontTab: () => lastWin?.tab?.webContents,
+        tabInfo: wc => { const w = owner.get(wc), t = w?.tabs.find(x => x.webContents === wc); return t ? { title: w.tabTitle(t), secret: !!t.secret } : null; },
+        mayFloat: () => !panicked && wins.size > 0,
+        shift: HEADLESS ? 10000 : 0,
+        // Above every window, on every desktop. It never takes the focus, so what the person works in keeps it.
+        buttonWindow: size => {
+          const b = new BrowserWindow({ ...OFFSCREEN, width: size, height: size, show: false, frame: false, transparent: true, backgroundColor: '#00000000', focusable: false,
+            skipTaskbar: true, hasShadow: false, resizable: false, minimizable: false, maximizable: false, fullscreenable: false, title: 'Media button',
+            webPreferences: { preload: PRELOAD, sandbox: true } });
+          b.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true, skipTransformProcessType: true });
+          return b;
+        },
+      },
       openTab: url => { const w = lastWin || [...wins][0]; if (w) w.addTab(url, true, w.current + 1); },
       pluginsChanged: () => { for (const w of wins) w.pushState(); downloadsChanged(); },
     });
