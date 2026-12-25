@@ -74,3 +74,6 @@ jobs:
         run: |
           choco uninstall sfw-browser -y; if ($LASTEXITCODE) { exit 1 }
           Start-Sleep 5; if (Test-Path "$env:LOCALAPPDATA\Programs\SFW Browser\SFW Browser.exe") { throw 'still there' }
+      - if: matrix.how == 'chocolatey'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with: { name: chocolatey, path: out/chocolatey/*.nupkg }
