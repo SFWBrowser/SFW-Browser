@@ -95,7 +95,7 @@ old file as `bookmarks-v1.json`.
   There is no menu bar: right-click the tab bar for New Tab, New Private Tab, Reopen Closed
   Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, import and export, and Settings.
   Double-click the empty tab bar to maximize the window, and again to restore it.
-- Opacity works on Windows; on Linux the window manager decides, and the slider may do nothing.
+- Opacity works on Windows. On Linux the slider does nothing yet (Electron's `setOpacity` has no effect there): the next milestone.
 - Chrome 127 and later lock cookies on Windows with app-bound encryption ("v20"), which only Chrome itself can read.
   The importer counts them and asks you to sign in again on those sites. Passwords are usually still readable.
 - Passwords from Firefox-based browsers come in through a CSV export, as on macOS. Safari and Arc are macOS only.

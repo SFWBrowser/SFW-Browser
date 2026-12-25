@@ -4,7 +4,8 @@
 // With --check it only says whether they are up to date.
 const fs = require('node:fs'), path = require('node:path'), { execFileSync } = require('node:child_process');
 const SITE = path.join(__dirname, '../site'), HOST = 'https://sfwbrowser.vercel.app/', check = process.argv.includes('--check');
-const pages = ['index', 'how-it-hides', 'features', 'download', 'privacy', 'changelog'].map(n => n + '.html');
+const pages = ['index', 'how-it-hides', 'features', 'download', 'privacy', 'changelog', 'transparent-browser', 'boss-key'].map(n => n + '.html');
+const englishOnly = ['alternatives.html'];
 const urlOf = (p, tr) => HOST + (tr ? 'tr/' : '') + (p === 'index.html' ? '' : p);
 const decode = s => s.replace(/&(quot|lt|gt|#39|amp);/g, (_, e) => ({ quot: '"', lt: '<', gt: '>', '#39': "'", amp: '&' })[e]);
 const TAG = /<!--[\s\S]*?-->|<(\/?)([a-z][\w-]*)((?:\s+[\w:-]+(?:="[^"]*")?)*)\s*\/?>/gi;
@@ -53,7 +54,7 @@ if (check) {
   const today = new Date().toISOString().slice(0, 10), changed = p => execFileSync('git', ['status', '--porcelain', '--', p], { cwd: SITE, encoding: 'utf8' }).trim();
   files['sitemap.xml'] = `<?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
-${pages.flatMap(p => [false, true].map(tr => `  <url><loc>${urlOf(p, tr)}</loc><lastmod>${changed(p) ? today : day(p) || today}</lastmod>${[['en', false], ['tr', true], ['x-default', false]].map(([l, t]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${urlOf(p, t)}"/>`).join('')}</url>`)).join('\n')}
+${pages.flatMap(p => [false, true].map(tr => `  <url><loc>${urlOf(p, tr)}</loc><lastmod>${changed(p) ? today : day(p) || today}</lastmod>${[['en', false], ['tr', true], ['x-default', false]].map(([l, t]) => `<xhtml:link rel="alternate" hreflang="${l}" href="${urlOf(p, t)}"/>`).join('')}</url>`)).concat(englishOnly.map(p => `  <url><loc>${urlOf(p)}</loc><lastmod>${changed(p) ? today : day(p) || today}</lastmod></url>`)).join('\n')}
 </urlset>
 `;
   fs.mkdirSync(path.join(SITE, 'tr'), { recursive: true });

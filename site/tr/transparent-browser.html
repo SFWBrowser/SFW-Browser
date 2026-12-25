@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8">
+<!-- Written by scripts/site-build.js from ../transparent-browser.html: change that one. -->
+<base href="/">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mac ve Windows için şeffaf tarayıcı · SFW Browser</title>
+<meta name="description" content="Penceresinin tamamı şeffaflaşan ve hep üstte duran ücretsiz tarayıcı. İsterseniz altyazılar solmaz, tıklamalarınız da arkadaki uygulamaya geçer.">
+<link rel="canonical" href="https://sfwbrowser.vercel.app/tr/transparent-browser.html">
+<link rel="alternate" hreflang="en" href="https://sfwbrowser.vercel.app/transparent-browser.html">
+<link rel="alternate" hreflang="tr" href="https://sfwbrowser.vercel.app/tr/transparent-browser.html">
+<link rel="alternate" hreflang="x-default" href="https://sfwbrowser.vercel.app/transparent-browser.html">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://sfwbrowser.vercel.app/tr/transparent-browser.html">
+<meta property="og:locale" content="tr_TR">
+<meta property="og:site_name" content="SFW Browser">
+<meta property="og:title" content="Mac ve Windows için şeffaf tarayıcı · SFW Browser">
+<meta property="og:description" content="Penceresinin tamamı şeffaflaşan ve hep üstte duran ücretsiz tarayıcı. İsterseniz altyazılar solmaz, tıklamalarınız da arkadaki uygulamaya geçer.">
+<meta property="og:image" content="https://sfwbrowser.vercel.app/media/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="The SFWB logo: a frosted-glass chameleon in front of the SFWB wordmark">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="theme-color" content="#08100e">
+<link rel="icon" href="media/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="media/icon-180.png">
+<link rel="preload" href="fonts/bagel-fat-one-tr.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="site.css">
+</head>
+<body>
+<header class="nav">
+  <a class="brand" href="tr/"><img src="media/icon-64.png" alt="" width="32" height="32"><span>SafeForWork <em>Browser</em></span><small>SFWB</small></a>
+  <nav aria-label="Site">
+    <a href="tr/how-it-hides.html">Nasıl Çalışır</a>
+    <a href="tr/features.html">Özellikler</a>
+    <a href="tr/privacy.html">Gizlilik</a>
+    <a href="tr/download.html">İndir</a>
+    <a href="tr/changelog.html">Sürüm notları</a>
+    <a class="gh" href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a>
+    <button id="lang" class="chip" aria-label="TR, switch to Turkish">TR</button>
+  </nav>
+</header>
+
+<main>
+<section class="band">
+  <h1>Hep üstte duran <span class="grad">şeffaf tarayıcı</span></h1>
+  <p class="sub">SFW Browser videosuyla birlikte bütün penceresini soldurur, arkasındakini okuyabilirsiniz. Ücretsiz ve açık kaynak.</p>
+  <article class="feat">
+    <figure class="feat-media"><picture><source media="(prefers-reduced-motion: reduce)" srcset="media/transparency-still.png"><source srcset="media/transparency.webp" type="image/webp"><img src="media/transparency.gif" alt="The opacity slider fading the window until the work behind it shows through" width="960" height="600" loading="lazy"></picture></figure>
+    <div>
+      <h2>Ne kadar soluk isterseniz</h2>
+      <p>Saydamlık kaydırıcısını çektikçe arkadaki pencere görünür. Ayarlardan sınırı düşürene kadar %50'de durur, en düşük %10'a iner. Pencereyi soluk bırakıp yalnızca imleç üstündeyken belirginleşmesini de sağlayabilirsiniz.</p>
+    </div>
+  </article>
+  <article class="feat flip">
+    <figure class="feat-media subdemo" role="img" aria-label="Çizim: bir tablonun üstünde solmuş bir video, altyazı satırı ise tam opak">
+      <span class="sheet" aria-hidden="true"><i>Line item</i><i>Q1</i><i>Q2</i><i>Q3</i><i>Office rent</i><i>42,000</i><i>42,000</i><i>42,000</i><i>Software</i><i>8,600</i><i>8,900</i><i>9,100</i><i>Hardware</i><i>12,000</i><i>3,500</i><i>4,200</i><i>Travel</i><i>6,200</i><i>7,400</i><i>5,800</i><i>Training</i><i>3,000</i><i>4,500</i><i>2,700</i><i>Marketing</i><i>18,500</i><i>22,000</i><i>19,000</i><i>Events</i><i>4,000</i><i>12,500</i><i>6,000</i><i>Contractors</i><i>21,000</i><i>19,500</i><i>20,200</i><i>Cloud hosting</i><i>11,200</i><i>11,800</i><i>12,400</i><i>Insurance</i><i>2,600</i><i>2,600</i><i>2,600</i><i>Recruiting</i><i>9,000</i><i>6,500</i><i>7,100</i><i>Legal</i><i>3,500</i><i>2,000</i><i>2,900</i><i>Research</i><i>7,600</i><i>8,200</i><i>8,800</i><i>Utilities</i><i>1,800</i><i>1,650</i><i>1,700</i></span>
+      <span class="vid" aria-hidden="true"><i class="sun"></i><i class="hill"></i><i class="hill two"></i><i class="bar"></i></span>
+      <span class="cap" aria-hidden="true">Söylemiştim, kimse bakmıyor.</span>
+    </figure>
+    <div>
+      <h2>Altyazılar okunur kalır</h2>
+      <p>“Keep subtitles opaque” ayarını açın, video solarken altyazı solmasın. Sitenin altyazıyı yazı olarak çizdiği yerlerde çalışır: YouTube, Video.js, JW Player, Plyr, ArtPlayer ve diğer oynatıcıların çoğu. Görüntünün içine gömülü altyazılar videoyla birlikte solar.</p>
+    </div>
+  </article>
+</section>
+
+<section class="band">
+  <h2>Siz arkasında çalışırken</h2>
+  <ul class="facts">
+    <li><b>Hep üstte durur</b><span>Raptiyeye basın, hangi uygulamayı kullanırsanız kullanın pencere diğerlerinin üstünde kalsın.</span></li>
+    <li><b>Tıklamalar arkaya geçebilir</b><span>Açtığınızda tıklama ve kaydırma arkadaki uygulamaya gider. Geri kapatabilmeniz için yalnızca saydamlık düğmesi tıklanır kalır.</span></li>
+    <li><b>Yalnızca sayfa görünür</b><span>Sekmeler ve araç çubuğu, imleç üst kenara değince iner.</span></li>
+    <li><b>Tam ekran, pencere kadar</b><span>Videonun tam ekran düğmesi ekranınızı değil pencereyi doldurur.</span></li>
+    <li><b>Chrome ya da Safari bunu yapabilir mi?</b><span>İkisinde de böyle bir ayar yok. Her pencereyi solduran araçlar var ama onlarla altyazılar da solar.</span></li>
+    <li><b>Linux'ta henüz yok</b><span>Linux sürümü üstte durabiliyor ama penceresi henüz şeffaflaşmıyor. <a href="https://github.com/SFWBrowser/SFW-Browser/issues/3">Yol haritamızda</a> sırada bu var.</span></li>
+  </ul>
+</section>
+
+<section class="band call">
+  <h2>Ücretsiz, hesap da istemiyor</h2>
+  <div class="cta"><a class="btn primary" href="tr/download.html">İndir</a><a class="btn" href="tr/features.html">Bütün özellikler</a></div>
+</section>
+</main>
+
+<footer>
+  <p><img src="media/icon-64.png" alt="" width="24" height="24"> SafeForWork Browser · <a href="https://github.com/SFWBrowser/SFW-Browser">GitHub</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/blob/main/LICENSE">MIT</a> · <a href="https://github.com/SFWBrowser/SFW-Browser/issues/new?template=problem.yml" data-report>Sorun bildir</a></p>
+  <p><a href="tr/transparent-browser.html">Şeffaf tarayıcı</a> · <a href="tr/boss-key.html">Patron tuşu</a> · <a href="alternatives.html">Benzer tarayıcılar (İngilizce)</a></p>
+  <p class="fine">Cloudflare WARP, Tor, EasyList ve AdGuard kendi sahiplerinin projeleridir; SafeForWork Browser ile bağlantıları yoktur.</p>
+  <p class="fine">Başlık yazı tipi Bagel Fat One, <a href="fonts/bagel-fat-one-OFL.txt">SIL Open Font License 1.1</a>.</p>
+</footer>
+<script src="site.js"></script>
+</body>
+</html>

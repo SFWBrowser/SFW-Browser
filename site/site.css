@@ -122,6 +122,15 @@ h3 { font-size: 20px; font-weight: 750; letter-spacing: -.02em; margin: 6px 0 8p
 .ways-read { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
 .ways-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 
+h2 + .facts { margin-top: 32px; }
+.cmp { margin-top: 40px; overflow-x: auto; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); max-width: 1000px; }
+.cmp:focus-visible { outline: 2px solid var(--a2); outline-offset: 2px; }
+.cmp table { border-collapse: collapse; width: 100%; min-width: 760px; font-size: 15.5px; }
+.cmp th, .cmp td { text-align: left; padding: 13px 18px; border-top: 1px solid var(--line); color: var(--soft); font-weight: 500; vertical-align: top; }
+.cmp thead th, .cmp thead td { border-top: 0; color: var(--text); font-weight: 700; }
+.cmp tbody th { color: var(--dim); }
+.cmp th:last-child, .cmp td:last-child { color: var(--text); background: color-mix(in srgb, var(--a2) 9%, transparent); }
+
 .faq details { border-top: 1px solid var(--line); max-width: 860px; }
 .faq h2 { margin-bottom: 26px; }
 .faq summary { font-weight: 700; font-size: 18px; padding: 16px 4px; cursor: pointer; }

@@ -48,7 +48,8 @@ load.
 
 - **Nothing but the page.** Tabs and the toolbar appear when the pointer touches the top edge and leave with it.
 - **See-through.** The opacity slider fades the whole window. It never goes below a floor you set in Settings
-  (50% by default, down to 10%), so the window can't be faded out of sight.
+  (50% by default, down to 10%), so the window can't be faded out of sight. Not on Linux yet, see
+  [Known limitations](#known-limitations).
 - **Subtitles stay readable.** With "Keep subtitles opaque" on, the subtitles a site draws over its video stay fully
   opaque while the rest of the window fades (YouTube, Video.js, JW Player, Plyr, ArtPlayer, WebVTT tracks and most
   other players). Subtitles burned into the picture fade with it.
@@ -267,8 +268,9 @@ cd desktop && npm test && npm run test:app && npm run test:subs && npm run test:
 
 - The macOS build is tested most. Windows builds have been used on real machines; the Linux AppImage comes from CI
   and has seen the least use.
-- On Linux the window manager decides about opacity, and some desktops only deliver the panic key while a browser
-  window has focus. Ubuntu 23.10 and later may block the AppImage sandbox (see Ubuntu's notes on unprivileged user
+- **On Linux the window can't be see-through yet:** the opacity slider does nothing there. It's the next milestone on
+  the roadmap ([#3](https://github.com/SFWBrowser/SFW-Browser/issues/3)). Staying on top works.
+- On Linux some desktops only deliver the panic key while a browser window has focus. Ubuntu 23.10 and later may block the AppImage sandbox (see Ubuntu's notes on unprivileged user
   namespaces).
 - Chrome 127 and later lock cookies on Windows so that only Chrome can read them; after importing, sign in again
   on those sites. Passwords usually still come across.
