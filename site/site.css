@@ -102,6 +102,26 @@ h3 { font-size: 20px; font-weight: 750; letter-spacing: -.02em; margin: 6px 0 8p
 .os small { color: var(--dim); font-size: 13px; }
 .os:focus-visible { outline: 2px solid var(--a2); outline-offset: 2px; }
 
+/* install with one command (site.js puts it in) */
+.ways { margin-top: 36px; background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 22px 24px; max-width: 980px; }
+.ways-os { display: inline-flex; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.ways-os button { font: 650 15px var(--sans); color: var(--soft); background: transparent; border: 0; padding: 10px 18px; min-height: 44px; cursor: pointer; }
+.ways-os button + button { border-left: 1px solid var(--line); }
+.ways-os button:hover { color: var(--text); }
+.ways-os button[aria-pressed="true"] { background: var(--a2); color: #08100e; }
+.ways-os button:focus-visible, .ways code:focus-visible { outline: 2px solid var(--a2); outline-offset: -2px; }
+.ways-how { color: var(--soft); margin: 18px 0 6px; }
+.ways ul { list-style: none; margin: 0; padding: 0; }
+.ways li { display: grid; grid-template-columns: 160px minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 12px 0; border-top: 1px solid var(--line); }
+.ways li:first-child { border-top: 0; }
+.ways-by { font-weight: 650; }
+.ways-by a, .ways-read a { text-underline-offset: 3px; text-decoration-color: var(--a1); }
+.ways code { font: 14px/1.5 var(--mono); color: var(--text); background: var(--bg); border: 1px solid var(--line); border-radius: 10px; padding: 11px 14px; overflow-x: auto; white-space: nowrap; }
+.ways .copy { min-height: 44px; min-width: 116px; justify-content: center; padding: 10px 16px; font-size: 15px; }
+.ways-soon { grid-column: 2 / -1; color: var(--dim); font-size: 15.5px; }
+.ways-read { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
+.ways-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
+
 footer { margin-top: 120px; padding: 30px max(24px, calc(50% - 620px)) 50px; border-top: 1px solid var(--line); color: var(--dim); font-size: 14px; }
 footer p { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 0 0 6px; }
 footer a { color: var(--soft); }
@@ -193,6 +213,10 @@ button.btn[aria-busy="true"] { opacity: .6; cursor: progress; }
   .feat { gap: 22px; margin-top: 48px; }
   .feat.flip > .feat-media { order: 0; }
   .facts { grid-template-columns: 1fr; }
+  .ways { padding: 18px; }
+  .ways li { grid-template-columns: minmax(0, 1fr); padding: 16px 0; }
+  .ways-soon { grid-column: 1; }
+  .ways .copy { justify-self: start; }
   /* phones: the page links get their own row under the brand; GitHub stays in the footer */
   .nav { flex-wrap: wrap; row-gap: 6px; }
   .nav nav { width: 100%; justify-content: space-between; gap: 13px; font-size: 14px; overflow-x: auto; scrollbar-width: none; }

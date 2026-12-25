@@ -149,7 +149,25 @@ load.
 
 ## Install
 
-Download the file for your system from the [latest release](https://github.com/SFWBrowser/SFW-Browser/releases/latest),
+With one command. It downloads the latest release, checks it against its SHA-256 and installs it, without the first-run
+warnings of macOS and Windows:
+
+```sh
+# macOS, with Homebrew
+brew install --cask sfwbrowser/tap/sfw-browser
+
+# macOS or Linux, without a package manager
+curl -fsSL https://sfwbrowser.vercel.app/install.sh | sh
+```
+
+```powershell
+# Windows, in PowerShell
+irm https://sfwbrowser.vercel.app/install.ps1 | iex
+```
+
+The scripts are [`site/install.sh`](site/install.sh) and [`site/install.ps1`](site/install.ps1).
+
+Or by hand: download the file for your system from the [latest release](https://github.com/SFWBrowser/SFW-Browser/releases/latest),
 or from [sfwbrowser.vercel.app](https://sfwbrowser.vercel.app), which picks the right one.
 
 | System | File | First run |

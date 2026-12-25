@@ -13,7 +13,7 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: sudo apt-get update -q && sudo apt-get install -yq xvfb desktop-file-utils libnss3 libgtk-3-0 >/dev/null
-      - run: SFWB_OPEN=0 sh site/install.sh && desktop-file-validate ~/.local/share/applications/sfw-browser.desktop && cat ~/.local/share/applications/sfw-browser.desktop && file ~/.local/share/icons/hicolor/512x512/apps/sfw-browser.png
+      - run: curl -fsSL https://sfwbrowser.vercel.app/install.sh | SFWB_OPEN=0 sh &&  desktop-file-validate ~/.local/share/applications/sfw-browser.desktop && cat ~/.local/share/applications/sfw-browser.desktop && file ~/.local/share/icons/hicolor/512x512/apps/sfw-browser.png
       - name: It starts, as the menu entry starts it
         run: |
           run=$(sed -n 's/^Exec=\(.*\) %U$/\1/p' ~/.local/share/applications/sfw-browser.desktop)
@@ -23,17 +23,17 @@ jobs:
   windows:
     strategy: { fail-fast: false, matrix: { how: [powershell, pwsh, winget, chocolatey] } }
     runs-on: windows-latest
-    timeout-minutes: 12
+    timeout-minutes: 8
     env: { SFWB_OPEN: "0" }
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - run: node scripts/packages.js ${{ inputs.version }} out
       - if: matrix.how == 'powershell'
         shell: powershell
-        run: Get-Content -Raw site/install.ps1 | iex
+        run: irm https://sfwbrowser.vercel.app/install.ps1 | iex
       - if: matrix.how == 'pwsh'
         shell: pwsh
-        run: Get-Content -Raw site/install.ps1 | iex
+        run: irm https://sfwbrowser.vercel.app/install.ps1 | iex
       - if: matrix.how == 'winget'
         name: winget reads the files
         timeout-minutes: 2
@@ -44,9 +44,13 @@ jobs:
           winget validate --manifest $m --disable-interactivity; if ($LASTEXITCODE) { exit 1 }
       - if: matrix.how == 'winget'
         name: winget installs it
-        timeout-minutes: 5
+        timeout-minutes: 3
         shell: pwsh
+        # winget marks a download as coming from the internet, unless its own repository named it: with a manifest from a
+        # folder, SmartScreen would ask, and nobody is here to answer.
         run: |
+          reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\System" /v EnableSmartScreen /t REG_DWORD /d 0 /f
+          reg add "HKCU\Software\Microsoft\Windows\CurrentVersion\Policies\Associations" /v LowRiskFileTypes /t REG_SZ /d ".exe" /f
           winget install --manifest $env:m --silent --accept-package-agreements --accept-source-agreements --disable-interactivity --verbose-logs; $c = $LASTEXITCODE
           Get-ChildItem "$env:LOCALAPPDATA\Packages\Microsoft.DesktopAppInstaller_8wekyb3d8bbwe\LocalState\DiagOutputDir", "$env:LOCALAPPDATA\Temp\WinGet\defaultState" -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1 | Get-Content -Tail 25
           if ($c) { exit 1 }

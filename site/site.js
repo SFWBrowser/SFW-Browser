@@ -27,6 +27,48 @@ document.body.insertAdjacentHTML('beforeend', `
   </form>
 </dialog>`);
 
+// "Install with one command", on the landing and download pages: written once here, put where a page has data-install.
+// A way without `run` isn't open yet (its package isn't approved): it shows as coming soon, with nothing to copy.
+const SITE = 'https://sfwbrowser.vercel.app/', SCRIPTS = 'https://github.com/SFWBrowser/SFW-Browser/blob/main/site/';
+const WAYS = {
+  mac: { name: 'macOS', how: ['Open Terminal (⌘ Space, type “Terminal”), paste the command and press Enter.', 'Terminal\'i açın (⌘ Boşluk, “Terminal” yazın), komutu yapıştırıp Enter\'a basın.'], ways: [
+    { by: '<a href="https://brew.sh" target="_blank" rel="noopener">Homebrew</a>', run: 'brew install --cask sfwbrowser/tap/sfw-browser' },
+    { by: 'Without Homebrew', tr: 'Homebrew olmadan', run: `curl -fsSL ${SITE}install.sh | sh`, script: 'install.sh' }] },
+  win: { name: 'Windows', how: ['Open PowerShell (Start, type “PowerShell”), paste the command and press Enter.', 'PowerShell\'i açın (Başlat, “PowerShell” yazın), komutu yapıştırıp Enter\'a basın.'], ways: [
+    { by: 'PowerShell', run: `irm ${SITE}install.ps1 | iex`, script: 'install.ps1' },
+    { by: '<a href="https://learn.microsoft.com/windows/package-manager/winget/" target="_blank" rel="noopener">winget</a>' },
+    { by: '<a href="https://chocolatey.org" target="_blank" rel="noopener">Chocolatey</a>' }] },
+  linux: { name: 'Linux', how: ['Open a terminal, paste the command and press Enter. It needs no root, and adds SFW Browser to your applications menu.', 'Bir terminal açın, komutu yapıştırıp Enter\'a basın. Root istemez, SFW Browser\'ı uygulama menünüze ekler.'], ways: [
+    { by: 'Terminal', run: `curl -fsSL ${SITE}install.sh | sh`, script: 'install.sh' }] },
+};
+const tr = (en, t) => `<span data-tr="${t}">${en}</span>`;
+const install = document.querySelector('[data-install]');
+if (install) install.innerHTML = `
+  <div class="ways">
+    <div class="ways-os" role="group" aria-label="System" data-tr-aria="Sistem">${Object.entries(WAYS).map(([os, w]) => `<button type="button" data-way="${os}">${w.name}</button>`).join('')}</div>
+    ${Object.entries(WAYS).map(([os, w]) => `<div data-ways="${os}"><p class="ways-how">${tr(...w.how)}</p><ul>${w.ways.map(x => `<li>
+      <span class="ways-by">${x.tr ? tr(x.by, x.tr) : x.by}</span>${x.run ? `<code tabindex="0">${x.run}</code>
+      <button class="btn copy" type="button"><span data-tr="Kopyala">Copy</span><span data-tr="Kopyalandı" hidden>Copied</span></button>` : `<span class="ways-soon">${tr('Coming soon.', 'Yakında.')}</span>`}
+    </li>`).join('')}</ul>${w.ways.filter(x => x.script).slice(0, 1).map(x => `<p class="ways-read"><a href="${SCRIPTS}${x.script}" target="_blank" rel="noopener">${tr('Read the script first', 'Önce betiği okuyun')}</a></p>`).join('')}</div>`).join('')}
+    <p class="ways-live" role="status"></p>
+  </div>`;
+function showWays(os) {
+  for (const b of install.querySelectorAll('[data-way]')) b.setAttribute('aria-pressed', b.dataset.way === os);
+  for (const d of install.querySelectorAll('[data-ways]')) d.hidden = d.dataset.ways !== os;
+}
+install?.addEventListener('click', async e => {
+  const os = e.target.closest('[data-way]'), copy = e.target.closest('.copy');
+  if (os) return showWays(os.dataset.way);
+  if (!copy) return;
+  const code = copy.parentElement.querySelector('code'), [idle, done] = copy.children;
+  try { await navigator.clipboard.writeText(code.textContent); }
+  catch { return getSelection().selectAllChildren(code); }   // not allowed here: selected, ready for Ctrl+C
+  idle.hidden = true; done.hidden = false;
+  install.querySelector('.ways-live').textContent = done.textContent;
+  clearTimeout(copy.back);
+  copy.back = setTimeout(() => { idle.hidden = false; done.hidden = true; install.querySelector('.ways-live').textContent = ''; }, 2000);
+});
+
 // Storage can be blocked (privacy settings, sandboxed frames): then reading gives null and saving does nothing.
 const load = (area, k) => { try { return window[area].getItem(k); } catch { return null; } };
 const save = (area, k, v) => { try { window[area].setItem(k, v); } catch {} };
@@ -62,6 +104,7 @@ function showOS() {
   if (n) n.textContent = OS ? (document.documentElement.lang === 'tr' ? `· ${NAMES[OS]}` : `for ${NAMES[OS]}`) : '';
 }
 if (OS) document.querySelector(`.os[data-os="${OS}"]`)?.classList.add('mine');
+if (install) showWays(OS || 'mac');
 
 // Download links come from the newest GitHub release, which the site's own /api answers below (cached there, so visitors
 // never call GitHub); until it answers (or if it can't), they open the release page.
