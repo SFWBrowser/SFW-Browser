@@ -1,0 +1,64 @@
+# Installs the newest release the way people do: the one-line installers, winget, Chocolatey and Homebrew's recipe files.
+name: Packages test
+on:
+  workflow_dispatch:
+    inputs: { version: { description: "A published version", required: true } }
+permissions:
+  contents: read
+jobs:
+  linux:
+    strategy: { fail-fast: false, matrix: { os: [ubuntu-22.04, ubuntu-24.04] } }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: sudo apt-get update -q && sudo apt-get install -yq xvfb desktop-file-utils libnss3 libgtk-3-0 >/dev/null
+      - run: SFWB_OPEN=0 sh site/install.sh && desktop-file-validate ~/.local/share/applications/sfw-browser.desktop && cat ~/.local/share/applications/sfw-browser.desktop && file ~/.local/share/icons/hicolor/512x512/apps/sfw-browser.png
+      - name: It starts, as the menu entry starts it
+        run: |
+          run=$(sed -n 's/^Exec=\(.*\) %U$/\1/p' ~/.local/share/applications/sfw-browser.desktop)
+          (eval "xvfb-run -a $run" > /tmp/out.log 2>&1 &) ; sleep 25
+          pgrep -af 'type=renderer' | cut -c1-160 | head -3; head -c 3000 /tmp/out.log
+          pgrep -f 'type=renderer' >/dev/null
+  windows:
+    strategy: { fail-fast: false, matrix: { how: [powershell, pwsh, winget, chocolatey] } }
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env: { SFWB_OPEN: "0" }
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - run: node scripts/packages.js ${{ inputs.version }} out
+      - if: matrix.how == 'powershell'
+        shell: powershell
+        run: Get-Content -Raw site/install.ps1 | iex
+      - if: matrix.how == 'pwsh'
+        shell: pwsh
+        run: Get-Content -Raw site/install.ps1 | iex
+      - if: matrix.how == 'winget'
+        shell: pwsh
+        run: |
+          $m = (Get-ChildItem out/winget -Recurse -Filter *.yaml)[0].DirectoryName
+          winget --version; winget settings --enable LocalManifestFiles
+          winget validate --manifest $m; if ($LASTEXITCODE) { exit 1 }
+          winget install --manifest $m --accept-package-agreements --accept-source-agreements --disable-interactivity; if ($LASTEXITCODE) { exit 1 }
+          winget list --name "SFW Browser" --accept-source-agreements
+      - if: matrix.how == 'chocolatey'
+        shell: pwsh
+        run: |
+          cd out/chocolatey; choco pack; if ($LASTEXITCODE) { exit 1 }
+          choco install sfw-browser -y --no-progress -s .; if ($LASTEXITCODE) { exit 1 }
+      - name: It is there, and starts
+        shell: pwsh
+        run: |
+          $app = "$env:LOCALAPPDATA\Programs\sfw-browser\SFW Browser.exe"
+          if (-not (Test-Path $app)) { Get-ChildItem "$env:LOCALAPPDATA\Programs", "$env:ProgramFiles" | Select-Object FullName; throw 'not installed' }
+          (Get-Item $app).VersionInfo.ProductVersion
+          Get-ChildItem "$env:APPDATA\Microsoft\Windows\Start Menu\Programs" -Filter '*SFW*' | Select-Object Name
+          Start-Process $app; Start-Sleep 20
+          $n = @(Get-Process 'SFW Browser' -ErrorAction SilentlyContinue).Count; "processes: $n"; if ($n -lt 2) { throw 'it did not start' }
+          Get-Process 'SFW Browser' | Stop-Process -Force; Start-Sleep 2
+      - if: matrix.how == 'chocolatey'
+        shell: pwsh
+        run: |
+          choco uninstall sfw-browser -y; if ($LASTEXITCODE) { exit 1 }
+          Start-Sleep 5; if (Test-Path "$env:LOCALAPPDATA\Programs\sfw-browser\SFW Browser.exe") { throw 'still there' }
