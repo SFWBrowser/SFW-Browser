@@ -29,5 +29,5 @@ while [ ! -s "$T/port" ]; do sleep 0.1; done
 page frame "Player inside" "<iframe src='http://localhost:$(cat "$T/port")/f/film.html' allow=autoplay style='border:0;position:absolute;left:0;top:0;width:640px;height:360px'></iframe><a href=/f/episode2.html style='position:absolute;top:400px;left:10px'>Sonraki Bölüm »</a>"
 cp plus-test.swift "$T/main.swift"
 swiftc ../plugins.swift ../videoplus.swift ../fastdownloads.swift ../videodownloader.swift ../downloads.swift ../screenshare.swift ../shield.swift ../adblock.swift ../filters.swift \
-  ../vpn.swift ../dns.swift ../brand.swift ../files.swift "$T/main.swift" -o "$T/plus-test"
+  ../systemsound.swift ../vpn.swift ../dns.swift ../brand.swift ../files.swift "$T/main.swift" -o "$T/plus-test"
 SFWB_PLUGINS="$PWD/../plugins" "$T/plus-test" "$T" "$(cat "$T/port")"

@@ -3,6 +3,10 @@
 import Cocoa
 import WebKit
 
+/// Whether the browser can listen to its own sound (systemsound.swift). Here because a panel that offers it is taller.
+/// Not in the released app yet: it hasn't been tried with real sound and the permission question.
+let systemSoundSupported: Bool = { if #available(macOS 14.2, *) { return Bundle.main.bundleIdentifier != "app.sfwb.browser" } else { return false } }()
+
 extension Notification.Name { static let sfwbPlugins = Notification.Name("sfwbPlugins") }
 let pluginsURL = URL(string: "sfwb://plugins")!
 
@@ -30,9 +34,9 @@ struct Plugin {
     var settings: [[String: Any]] { (manifest["settings"] as? [[String: Any]] ?? []).filter { $0["key"] is String } }
     var icon: URL? { (manifest["icon"] as? String).flatMap(file) }
     var popup: URL? { (manifest["popup"] as? String).flatMap(file) }
-    /// The popup's size: "popupSize": [width, height], 320 by 380 when not given.
+    /// The popup's size: "popupSize": [width, height], 320 by 380 when not given; "popupSizeMac" where the system sound can be used.
     var popupSize: NSSize {
-        let s = (manifest["popupSize"] as? [NSNumber])?.map { CGFloat(min(800, max(120, $0.doubleValue))) } ?? []
+        let s = (((systemSoundSupported ? manifest["popupSizeMac"] : nil) ?? manifest["popupSize"]) as? [NSNumber])?.map { CGFloat(min(800, max(120, $0.doubleValue))) } ?? []
         return s.count == 2 ? NSSize(width: s[0], height: s[1]) : NSSize(width: 320, height: 380)
     }
     /// A file of the plugin by its relative path; nothing outside its folder.

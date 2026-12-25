@@ -3,7 +3,9 @@
 // pauses and hides everything. The macOS version (../*.swift) is the reference for how everything behaves.
 const { app, BaseWindow, BrowserWindow, WebContentsView, Menu, ipcMain, protocol, session, screen, globalShortcut,
   shell, dialog, safeStorage, clipboard, net, powerMonitor, webContents: allWebContents } = require('electron');
+const crypto = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 const { pathToFileURL } = require('node:url');
 const lib = require('./lib');
@@ -15,6 +17,16 @@ const updates = require('./updates');
 const hiding = require('./hiding');
 
 if (process.env.SFWB_USER_DATA) app.setPath('userData', process.env.SFWB_USER_DATA);
+if (updates.portable) {
+  // Everything stays in the portable version's own folder. Windows encrypts cookies and passwords for one user on one
+  // computer: anywhere else Chromium can't open their key and starts over with a new one, for good. So each computer has
+  // a folder of its own for them, and a USB stick that was used elsewhere still has them when it comes back.
+  const here = crypto.createHash('sha256').update(`${os.hostname()}\n${os.userInfo().username}`).digest('hex').slice(0, 12);
+  const mine = path.join(updates.portable, 'computers', here);
+  fs.mkdirSync(mine, { recursive: true });
+  app.setPath('userData', updates.portable);
+  app.setPath('sessionData', mine);
+}
 if (process.env.SFWB_DOWNLOADS) app.setPath('downloads', process.env.SFWB_DOWNLOADS);   // for the tests
 if (process.env.SFWB_VIDEOS) app.setPath('videos', process.env.SFWB_VIDEOS);
 // SFWB_HEADLESS, for the tests: nothing shows or takes the focus. Windows open off screen and can't be focused, there's
@@ -85,6 +97,7 @@ const SCRIPT_WORLD = 1001;   // preload.js runs login.js, adskip.js and subs.js 
 // MARK: storage (JSON files in the user data folder)
 
 const file = name => path.join(app.getPath('userData'), name);
+const passwordFile = () => path.join(app.getPath('sessionData'), 'passwords.bin');   // the same folder, but for the portable version
 function load(name, fallback) {
   let text;
   try { text = fs.readFileSync(file(name), 'utf8'); } catch { return fallback; }
@@ -121,14 +134,14 @@ const passwords = {
     // Only a missing file means no passwords. Anything else (the key store locked or changed) throws, so a save can't
     // overwrite the passwords it couldn't read.
     let raw;
-    try { raw = fs.readFileSync(file('passwords.bin')); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
+    try { raw = fs.readFileSync(passwordFile()); } catch (e) { if (e.code === 'ENOENT') return []; throw e; }
     return JSON.parse(safeStorage.decryptString(raw));
   },
   write(list) {
     if (!safeStorage.isEncryptionAvailable() || (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text')) {
       throw new Error("There's no system key store to encrypt passwords with (on Linux: GNOME Keyring or KWallet).");
     }
-    writeFileSafe(file('passwords.bin'), safeStorage.encryptString(JSON.stringify(list)), 0o600);
+    writeFileSafe(passwordFile(), safeStorage.encryptString(JSON.stringify(list)), 0o600);
   },
   /** Adds or updates logins; returns how many were saved. */
   save(logins) {
@@ -249,6 +262,24 @@ let panicked = false;
 const hiddenByPanic = [];
 let lastWin = null;
 
+// Mobile sites: a tab that says it's Chrome on an Android phone. The user agent alone isn't enough: Chromium also tells
+// pages, in navigator.userAgentData, that it runs on a computer, and only the debugger's override changes that.
+const CHROME = process.versions.chrome.split('.')[0], PHONE_WIDTH = 430;
+const PHONE_UA = `Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${CHROME}.0.0.0 Mobile Safari/537.36`;
+function setMobile(v, on) {
+  const wc = v.webContents;
+  v.mobile = on;
+  wc.setUserAgent(on ? PHONE_UA : app.userAgentFallback);
+  try {
+    if (on && !wc.debugger.isAttached()) wc.debugger.attach('1.3');
+    if (!wc.debugger.isAttached()) return;
+    wc.debugger.sendCommand('Emulation.setUserAgentOverride', on ? { userAgent: PHONE_UA, platform: 'Linux armv81', userAgentMetadata: {
+      brands: [{ brand: 'Chromium', version: CHROME }, { brand: 'Not:A-Brand', version: '99' }], platform: 'Android', platformVersion: '10.0.0', architecture: '', model: 'K', mobile: true } }
+      : { userAgent: '' }).catch(() => {});
+    if (!on) wc.debugger.detach();
+  } catch (e) { console.error('mobile site:', e.message); }   // the user agent still says phone
+}
+
 // The private tabs' session: in memory only, shared by the private tabs open now, and gone with the last of them. On the
 // same route and with the same ad blocker as the other tabs; its first page waits until it is.
 let secret = null, secrets = 0;   // { ses, ready }
@@ -287,8 +318,9 @@ function savedBounds() {
 }
 
 class Win {
-  /** restored: the saved session's titles. Its tabs load when first selected, showing those titles until then. */
-  constructor(urls, selected = 0, restored = null) {
+  /** restored: the saved session's titles. Its tabs load when first selected, showing those titles until then. mobile: which
+   *  of the tabs show mobile sites. */
+  constructor(urls, selected = 0, restored = null, mobile = []) {
     const bounds = lastWin && wins.size ? { ...lastWin.win.getBounds(), x: lastWin.win.getBounds().x + 24, y: lastWin.win.getBounds().y + 24 } : savedBounds();
     this.win = new BaseWindow({ ...bounds, ...OFFSCREEN, minWidth: 220, minHeight: 140, frame: false, show: false, backgroundColor: '#000000', title: 'SFW Browser' });
     this.win.setContentProtection(!!S.hideFromCapture);
@@ -311,14 +343,14 @@ class Win {
       this.win.contentView.addChildView(v);
     }
     const sel = Math.min(Math.max(0, selected), Math.max(0, urls.length - 1));
-    (urls.length ? urls : [null]).forEach((u, i) => this.addTab(u, false, i, restored && i !== sel && { title: typeof restored[i] === 'string' ? restored[i] : '' }));
+    (urls.length ? urls : [null]).forEach((u, i) => this.addTab(u, false, i, restored && i !== sel && { title: typeof restored[i] === 'string' ? restored[i] : '' }, false, mobile.includes(i)));
     this.select(sel);
 
     this.setOpacity(S.opacity ?? 1);
     this.applyTop();
     this.win.on('resize', () => this.layout());
     this.win.on('enter-full-screen', () => this.setThrough(false));
-    const saveBounds = () => { if (!this.win.isFullScreen() && !this.win.isMinimized() && !this.win.isMaximized()) { S.bounds = this.win.getBounds(); dirty('settings'); } };
+    const saveBounds = this.saveBounds = () => { if (!this.win.isFullScreen() && !this.win.isMinimized() && !this.win.isMaximized()) { S.bounds = this.win.getBounds(); dirty('settings'); } };
     this.win.on('resized', saveBounds);
     this.win.on('moved', saveBounds);
     this.win.on('focus', () => { lastWin = this; });
@@ -362,8 +394,8 @@ class Win {
 
   // MARK: tabs
   /** lazy: { title }: the tab is only a placeholder, with no page and no process, until it's first selected. */
-  addTab(url, select = true, index = this.tabs.length, lazy = false, hidden = false) {
-    const v = url && lazy ? { pending: url, pendingTitle: lazy.title } : this.tabView(hidden);
+  addTab(url, select = true, index = this.tabs.length, lazy = false, hidden = false, mobile = false) {
+    const v = url && lazy ? { pending: url, pendingTitle: lazy.title, mobile } : this.tabView(hidden, mobile);
     this.tabs.splice(index, 0, v);
     if (index <= this.current && this.tabs.length > 1) this.current++;
     if (url && hidden) secret.ready.then(() => v.webContents?.loadURL(url)).catch(() => {});
@@ -373,9 +405,10 @@ class Win {
   }
 
   /** hidden: a private tab's. */
-  tabView(hidden = false) {
+  tabView(hidden = false, mobile = false) {
     const v = viewFor(null, false, hidden && privateSession().ses);
     v.secret = hidden;
+    if (mobile) setMobile(v, true);
     const wc = v.webContents;
     owner.set(wc, this);
     wc.on('before-input-event', (e, i) => this.key(e, i));
@@ -387,7 +420,7 @@ class Win {
     // Websites can't open the browser's own pages.
     const internal = u => /^sfwb(-plugin)?:/.test(u) && !wc.getURL().startsWith('sfwb:');
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1, false, hidden);
+      if (!internal(url) && !adblock.isAdPopup(url, wc.getURL())) this.addTab(url, disposition !== 'background-tab', this.tabs.indexOf(v) + 1, false, hidden, v.mobile);
       return { action: 'deny' };
     });
     wc.on('will-navigate', (e, u) => { if (internal(u)) e.preventDefault(); });
@@ -415,7 +448,7 @@ class Win {
     // The tab that was shown leaves the window: its page is then hidden (document.hidden) and its timers slow down.
     if (this.shown) this.win.contentView.removeChildView(this.shown);
     this.current = i;
-    if (this.tab.pending) { const url = this.tab.pending; this.tabs[i] = this.tabView(); this.wc.loadURL(url); }
+    if (this.tab.pending) { const url = this.tab.pending; this.tabs[i] = this.tabView(false, this.tab.mobile); this.wc.loadURL(url); }
     this.shown = this.tab;
     this.win.contentView.addChildView(this.shown, 0);   // below the toolbar and covers
     this.layout();
@@ -457,9 +490,9 @@ class Win {
     // Web pages only; the selected index counts among those. Titles alone changing saves only at the end (some tick).
     const keep = this.tabs.map(t => !t.secret && keepURL(tabURL(t)));
     const kept = this.tabs.filter((_, i) => keep[i]), tabs = kept.map(tabURL), titles = kept.map(t => this.tabTitle(t));
-    const selected = keep.slice(0, this.current).filter(Boolean).length;
-    if (S.lastSelected === selected && JSON.stringify(S.lastTabs) === JSON.stringify(tabs) && (!final || JSON.stringify(S.lastTitles) === JSON.stringify(titles))) return;
-    Object.assign(S, { lastTabs: tabs, lastTitles: titles, lastSelected: selected });
+    const selected = keep.slice(0, this.current).filter(Boolean).length, mobile = kept.flatMap((t, i) => t.mobile ? [i] : []);
+    if (S.lastSelected === selected && JSON.stringify(S.lastMobile || []) === JSON.stringify(mobile) && JSON.stringify(S.lastTabs) === JSON.stringify(tabs) && (!final || JSON.stringify(S.lastTitles) === JSON.stringify(titles))) return;
+    Object.assign(S, { lastTabs: tabs, lastTitles: titles, lastSelected: selected, lastMobile: mobile });
     dirty('settings');
   }
 
@@ -485,7 +518,7 @@ class Win {
       url: url === 'about:blank' ? '' : url,
       shield: { on, site, vpnDown: vpn.down(), tip: (vpn.down() ? "The VPN isn't connected: pages wait until it is. " : '') + (!enabled ? 'The ad blocker is off.' : on ? `Blocking ads${site ? ' on ' + site : ''}.`
         : `Ads are allowed on ${site || 'this site'}.`) + ' Click for the ad blocker, VPN and DNS.' },
-      onTop: this.pinned,
+      onTop: this.pinned, mobile: !!this.tab.mobile,
       bookmarksBar: barShown(), canBookmark: webURL(url), bookmarked: !!bookmarkFor(url),
       plugins: plugins.toolbar(), hideFromCapture: !!S.hideFromCapture,
     });
@@ -504,6 +537,7 @@ class Win {
       { label: barShown() ? 'Hide Bookmarks Bar' : 'Show Bookmarks Bar', click: () => { toggleBookmarksBar(); this.showBar(); } },
       { label: 'Downloads', click: () => this.showPage('downloads') },
       { label: 'Find on Page', click: () => this.showFind() },
+      { label: 'Mobile Site', type: 'checkbox', checked: !!this.tab.mobile, click: () => this.toggleMobile() },
       { type: 'separator' },
       { label: 'Import from Another Browser…', click: () => openImport(false) },
       { label: 'Import Passwords from CSV…', click: () => importCSV(this.win) },
@@ -523,7 +557,7 @@ class Win {
   pageMenu(v, p) {
     const wc = v.webContents, t = [];
     if (p.linkURL) {
-      if (!p.linkURL.startsWith('sfwb:') || wc.getURL().startsWith('sfwb:')) t.push({ label: 'Open Link in New Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1, false, v.secret) });
+      if (!p.linkURL.startsWith('sfwb:') || wc.getURL().startsWith('sfwb:')) t.push({ label: 'Open Link in New Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1, false, v.secret, v.mobile) });
       if (!v.secret && webURL(p.linkURL)) t.push({ label: 'Open Link in New Private Tab', click: () => this.addTab(p.linkURL, false, this.tabs.indexOf(v) + 1, false, true) });
       t.push(
         { label: 'Copy Link Address', click: () => clipboard.writeText(p.linkURL) }, { type: 'separator' });
@@ -697,6 +731,35 @@ class Win {
   stepOpacity(d) {
     this.setOpacity(this.baseOpacity + d);
     this.pushOpacity();
+  }
+
+  /** Shows the site's version for phones in this tab, or the usual one again. Many sites choose by the page's width, not by
+   *  what the browser says it is, so a wide window becomes as wide as a phone and gets its width back afterwards. */
+  toggleMobile() {
+    const url = this.wc.getURL();
+    setMobile(this.tab, !this.tab.mobile);
+    this.fitPhone(this.tab.mobile);
+    if (webURL(url)) { const plain = lib.withoutDesktopMark(url); if (plain === url) this.wc.reload(); else this.wc.loadURL(plain); }
+    this.pushState();
+  }
+
+  fitPhone(on) {
+    if (this.win.isFullScreen() || this.win.isMaximized()) return;
+    const b = this.win.getBounds(), a = screen.getDisplayMatching(b).workArea;
+    let width;
+    if (on) {
+      if (b.width <= 600) return;
+      this.wideWidth = b.width;
+      width = PHONE_WIDTH;
+    } else {
+      width = this.wideWidth;
+      this.wideWidth = 0;
+      if (!width || Math.abs(b.width - PHONE_WIDTH) > 2) return;   // resized since: it stays as it is
+    }
+    // The side nearer to the screen's edge stays where it is.
+    const x = b.x + b.width / 2 > a.x + a.width / 2 ? b.x + b.width - width : b.x;
+    this.win.setBounds({ ...b, width, x: HEADLESS ? b.x : Math.round(Math.max(a.x, Math.min(x, a.x + a.width - width))) });
+    this.saveBounds();
   }
 
   togglePin() {
@@ -926,6 +989,7 @@ class Win {
         n: () => sh ? this.newPrivateTab() : new Win([]),
         w: () => sh ? this.win.close() : this.closeTab(this.current),
         l: () => this.focusAddress(),
+        m: sh && (() => this.toggleMobile()),
         r: () => sh ? this.wc.reloadIgnoringCache() : this.wc.reload(),
         f: () => sh ? this.toggleFill() : this.showFind(),
         g: () => this.findAgain(!sh),
@@ -1262,6 +1326,7 @@ const api = {
   soundCheck: () => { checkSound?.(); },
   mediaButton: ({ e }, op) => plugins.official('video-plus')?.button(e.sender, op) ?? null,
   togglePin: ({ w }) => w.togglePin(),
+  toggleMobile: ({ w }) => w.toggleMobile(),
   tabMenu: ({ w }) => w.tabMenu(),
   barState: ({ w }, s) => w.barState(s || {}),
   complete: ({ w }, text) => lib.complete(String(text), candidates()),
@@ -1545,7 +1610,7 @@ else {
       set lastUpdate(v) { S.adblockUpdated = v; dirty('settings'); },
     }, adChanged, online);
     const urls = argURLs(process.argv);
-    if (urls.length) new Win(urls); else if (S.lastTabs?.length) new Win(S.lastTabs, S.lastSelected || 0, Array.isArray(S.lastTitles) ? S.lastTitles : []); else new Win([HOME]);
+    if (urls.length) new Win(urls); else if (S.lastTabs?.length) new Win(S.lastTabs, S.lastSelected || 0, Array.isArray(S.lastTitles) ? S.lastTitles : [], Array.isArray(S.lastMobile) ? S.lastMobile : []); else new Win([HOME]);
     updates.start(updater);
     checkSound = hiding.watchSound({
       enabled: () => S.pauseOnOutput ?? true,

@@ -21,7 +21,7 @@ jobs:
           echo -n test | gnome-keyring-daemon --unlock --components=secrets >/dev/null; export XDG_CURRENT_DESKTOP=GNOME
           openbox & sleep 1; F=0
           pulseaudio --start --exit-idle-time=-1; for s in one two; do pactl load-module module-null-sink sink_name=$s; done; pactl set-default-sink one; export SFWB_SINKS=1
-          for t in app private hardening hiding plus; do echo "== $t"; node test/$t.e2e.js || F=1; done
+          for t in app private mobile portable hardening hiding plus; do echo "== $t"; node test/$t.e2e.js || F=1; done
           exit $F
           E
           SFWB_SHOW=1 xvfb-run -a -s "-screen 0 1920x1080x24" dbus-run-session -- bash /tmp/run.sh

@@ -134,6 +134,7 @@ function showRelease(rel) {
     }
     const hero = document.getElementById('hero-dl');
     if (hero && os === OS) hero.href = a.url;
+    if (os === 'portable' && document.getElementById('portable')) document.getElementById('portable').href = a.url;
   }
 }
 

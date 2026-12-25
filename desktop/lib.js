@@ -225,7 +225,7 @@ const DNS_CHOICES = [
 const PANIC_CANDIDATES = ['Alt+Shift+Z', 'Alt+Escape', 'Alt+`', 'Control+Escape', 'Control+`', 'Control+Alt+Space', 'Control+Alt+Shift+H'];
 
 // The browser's own shortcuts, as accelerators: a panic key can't take one of these.
-const APP_SHORTCUTS = ('T Shift+T N W Shift+W L R Shift+R F Shift+F G Shift+G H J D Shift+O Shift+B Tab Shift+Tab PageDown PageUp ' +
+const APP_SHORTCUTS = ('T Shift+T N W Shift+W L R Shift+R F Shift+F G Shift+G H J D Shift+O Shift+B Shift+M Tab Shift+Tab PageDown PageUp ' +
   '1 2 3 4 5 6 7 8 9 = - 0 , F5 Alt+Up Alt+Down Alt+T').split(' ').map(k => 'Control+' + k).concat(['Alt+Left', 'Alt+Right', 'F3', 'Shift+F3', 'F5', 'Shift+F5', 'F6', 'F11']);
 
 /** A panic key must not be typed by accident: it needs a modifier other than Shift alone, or be an F-key. */
@@ -481,8 +481,17 @@ function byteRange(header, size) {
   return start <= end ? [start, end] : null;
 }
 
+/** YouTube sends a computer from m.youtube.com to www with app=desktop in the address, and that keeps the desktop site for a
+ *  phone too. */
+function withoutDesktopMark(url) {
+  let u; try { u = new URL(url); } catch { return url; }
+  if (!/(^|\.)youtube\.com$/.test(u.hostname) || !u.searchParams.has('app')) return url;
+  u.searchParams.delete('app');
+  return u.href;
+}
+
 module.exports = {
-  bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
+  withoutDesktopMark, bare, complete, urlFor, toURL, site, allowedEntry, adActive, isFolder, bmMigrate, bmFind, bmFolderPath, bmAdd, bmMove, bmRemove, bmRestore, bmLinks,
   csvRecords, parsePasswordCSV, writePasswordCSV, passwordHost, passwordScheme, passwordFor, permissionAllowed, DNS_CHOICES, PANIC_CANDIDATES,
   APP_SHORTCUTS, panicKeyOK, inputMatches,
   osLabel, emailOK, reportBody, githubIssueURL, reportError, MAX_ISSUE_URL,

@@ -43,7 +43,7 @@ plugins/<id>/
   (a Swift file and a desktop JS module named after the id). Other plugins may not declare `helper` or
   `downloads` and get only `storage` and `activeTab` (version 1).
 - A boolean setting may carry `"warning"`: text shown with Turn On Anyway / Cancel when the user turns it on.
-- Optional `"popupSize": [width, height]`, default `[320, 380]`.
+- Optional `"popupSize": [width, height]`, default `[320, 380]`; `"popupSizeMac"` where the browser can use the system sound.
 - `helpers`: per platform, the name of the bundled binary in the app's helpers folder (built and checksum-pinned by
   `build.sh` / `desktop/scripts/helpers.js`, like wireproxy and Tor). The one exception is Video Downloader, whose
   helpers are too big to bundle: it downloads them when it's turned on, pinned by checksums compiled into the app
@@ -158,8 +158,12 @@ which video or audio the person uses; its header lists the messages. The host (`
 - **Speed**, 0.25 to 3, for each tab. **Skip silent parts** (off): plays them at 4 to 8 times the speed. **Noise removal**
   (off, 3 levels): a spectral gate on the page's own sound. Both need the sound of the player: Chromium gives it for
   files of the same site and streaming players, WebKit only for files; protected videos never. Where it isn't given, the
-  panel says so. Skipping silent parts isn't on the Mac: WebKit's playback stops at each change of speed once a page
-  listens to its sound.
+  panel says so. WebKit's playback also stops at each change of speed once a page listens to its sound, so on the Mac
+  silent parts are skipped only with the next one.
+- **Use the system sound** (Mac, macOS 14.2 or later, off; still being tried, so the released app doesn't offer it): both work on every site, because the browser takes the sound
+  of its own pages from macOS instead (a CoreAudio process tap, `systemsound.swift`). Turning it on first shows what that
+  means: macOS asks for the System Audio Recording permission, and shows a recording indicator while it listens. It
+  listens only while a video plays that needs it, hears only this browser, and keeps nothing.
 
 ## Video+ player popup contract
 

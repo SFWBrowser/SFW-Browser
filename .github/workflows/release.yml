@@ -27,7 +27,11 @@ jobs:
       - run: npm ci
       - run: npm run dist:win
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
-        with: { name: windows, path: desktop/dist/*.exe }
+        with:
+          name: windows
+          path: |
+            desktop/dist/*.exe
+            desktop/dist/*.zip
 
   linux:
     runs-on: ubuntu-latest
@@ -103,7 +107,7 @@ jobs:
         with:
           files: files/*
           body: |
-            **Windows:** download `SFW-Browser-Setup-*.exe` and run the setup wizard. Windows may warn that the app is from an unknown publisher (it isn't code-signed yet): click More info › Run anyway.
+            **Windows:** download `SFW-Browser-Setup-*.exe` and run the setup wizard. Windows may warn that the app is from an unknown publisher (it isn't code-signed yet): click More info › Run anyway. Without installing: unzip `SFW-Browser-Portable-*.zip` anywhere and open `SFW Browser.exe`.
 
             **macOS (13 or later):** download the macOS zip, unzip it and move SFW Browser to Applications. Open it once: macOS blocks it because it isn't notarized yet (it is ad-hoc signed). Then open System Settings › Privacy & Security and click Open Anyway.
 

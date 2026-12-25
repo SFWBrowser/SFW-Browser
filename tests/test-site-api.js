@@ -13,7 +13,7 @@ function fakes() {
   const state = { db: new Map(), mails: [], resend: 'ok', github: 'ok', githubCalls: 0, commands: 0,
     releases: [{ tag_name: 'helpers-video-9', prerelease: false, assets: [asset('ffmpeg-macos.zip', 900), asset('yt-dlp.tar.gz', 900)] },
       { tag_name: 'v0.5.0-rc1', prerelease: true, assets: [asset('SFW-Browser-macOS-0.5.0.zip', 7)] },
-      { tag_name: 'v0.4.0', assets: [asset('SFW-Browser-macOS-0.4.0.zip', 1193), asset('SFW-Browser-Setup-0.4.0.exe', 3400), asset('SFW-Browser-0.4.0.AppImage', 560)] }] };
+      { tag_name: 'v0.4.0', assets: [asset('SFW-Browser-macOS-0.4.0.zip', 1193), asset('SFW-Browser-Portable-0.4.0.zip', 100), asset('SFW-Browser-Setup-0.4.0.exe', 3300), asset('SFW-Browser-0.4.0.AppImage', 560)] }] };
   Object.assign(process.env, { UPSTASH_REDIS_REST_URL: REDIS, UPSTASH_REDIS_REST_TOKEN: 'token', RESEND_API_KEY: 're_test',
     REPORT_TO: 'to@example.test', REPORT_TO_FALLBACK: 'fallback@example.test' });
   const json = (status, body) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
@@ -75,7 +75,8 @@ if (require.main === module) (async () => {
   let r = await call(hit);
   const files = { mac: { name: 'SFW-Browser-macOS-0.4.0.zip', url: 'https://github.test/SFW-Browser-macOS-0.4.0.zip', size: 50e6 },
     win: { name: 'SFW-Browser-Setup-0.4.0.exe', url: 'https://github.test/SFW-Browser-Setup-0.4.0.exe', size: 50e6 },
-    linux: { name: 'SFW-Browser-0.4.0.AppImage', url: 'https://github.test/SFW-Browser-0.4.0.AppImage', size: 50e6 } };
+    linux: { name: 'SFW-Browser-0.4.0.AppImage', url: 'https://github.test/SFW-Browser-0.4.0.AppImage', size: 50e6 },
+    portable: { name: 'SFW-Browser-Portable-0.4.0.zip', url: 'https://github.test/SFW-Browser-Portable-0.4.0.zip', size: 50e6 } };
   assert.deepEqual(r.body, { ok: true, counted: true, visitors: 1, visits: 1, downloads: 5160, platforms: { mac: 1200, win: 3400, linux: 560 },
     release: { version: 'v0.4.0', files } }, 'the newest release that is not a prerelease');
   assert.equal(state.githubAuth, undefined, 'no GitHub token, no Authorization');

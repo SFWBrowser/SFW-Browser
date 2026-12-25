@@ -1,7 +1,7 @@
 {
   "name": "sfw-browser",
   "productName": "SFW Browser",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "A minimal browser for watching videos in a small window while you work.",
   "main": "main.js",
   "author": "SFW Browser",
@@ -23,6 +23,7 @@
     "helpers": "node scripts/helpers.js",
     "predist:win": "npm run copy-scripts && node scripts/helpers.js win32",
     "dist:win": "electron-builder --win nsis --x64",
+    "postdist:win": "node scripts/portable.js",
     "predist:linux": "npm run copy-scripts && node scripts/helpers.js linux",
     "dist:linux": "electron-builder --linux AppImage --x64",
     "test:app": "npm run copy-scripts && node test/app.e2e.js",
@@ -32,6 +33,8 @@
     "test:plugins": "npm run copy-scripts && node test/plugins.e2e.js",
     "test:video": "npm run copy-scripts && node test/video.e2e.js",
     "test:private": "npm run copy-scripts && node test/private.e2e.js",
+    "test:mobile": "npm run copy-scripts && node test/mobile.e2e.js",
+    "test:portable": "npm run copy-scripts && node test/portable.e2e.js",
     "test:hiding": "npm run copy-scripts && node test/hiding.e2e.js",
     "test:plus": "npm run copy-scripts && node test/plus.e2e.js"
   },

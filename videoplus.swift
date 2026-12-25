@@ -17,30 +17,32 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
     static var mayFloat: () -> Bool = { true }
 
     struct Prefs: Equatable {
-        var resume = true, intro = true, next = false, silence = false, noise = 0, buttons: [String] = [], opacity = 0.5, hover = 1.0
+        var resume = true, intro = true, next = false, silence = false, system = false, noise = 0, buttons: [String] = [], opacity = 0.5, hover = 1.0
         init(_ d: [String: Any] = [:]) {
             resume = d["resume"] as? Bool ?? resume
             intro = d["intro"] as? Bool ?? intro
             next = d["next"] as? Bool ?? next
             silence = d["silence"] as? Bool ?? silence
+            system = d["system"] as? Bool ?? system
             if let n = d["noise"] as? Int, (0...3).contains(n) { noise = n }
             if let b = d["buttons"] as? [Any] { let picked = b.compactMap { $0 as? String }; buttons = MediaButton.all.map(\.id).filter(picked.contains) }
             if let o = d["opacity"] as? Double, o.isFinite { opacity = min(1, max(0.1, o)) }
             if let h = d["hover"] as? Double, h.isFinite { hover = min(1, max(0.1, h)) }
         }
         var json: [String: Any] {
-            ["resume": resume, "intro": intro, "next": next, "silence": silence, "noise": noise, "buttons": buttons, "opacity": opacity, "hover": hover]
+            ["resume": resume, "intro": intro, "next": next, "silence": silence, "system": system, "noise": noise, "buttons": buttons, "opacity": opacity, "hover": hover]
         }
     }
     /// The media in use: what page.js last said of it, and where it is.
     struct Media {
-        let id: String, playing: Bool, chosen: Bool, audible: Bool, muted: Bool, live: Bool, sound: String?
+        let id: String, playing: Bool, chosen: Bool, audible: Bool, muted: Bool, live: Bool, volume: Double, sound: String?
         weak var web: WKWebView?
         var page = "", frame: WKFrameInfo?
         init?(_ d: [String: Any]) {
             guard let i = d["id"] as? String else { return nil }
             func flag(_ k: String) -> Bool { d[k] as? Bool ?? false }
             id = i; playing = flag("playing"); chosen = flag("chosen"); audible = flag("audible"); muted = flag("muted"); live = flag("live")
+            volume = d["volume"] as? Double ?? 1
             sound = d["sound"] as? String
         }
     }
@@ -53,6 +55,9 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
     private struct Place { weak var web: WKWebView?; let frame: WKFrameInfo }
     private var frames: [String: Place] = [:]
     private var wasOn = false, telling = false
+    /// The Mac's own way to the sound of every site, when the person turned it on (systemsound.swift).
+    let system = SystemSound()
+    private var hears: Bool { prefs.system && SystemSound.supported }
     var enabled: Bool { Plugins.shared.enabled(VideoPlus.id) }
 
     override init() {
@@ -61,6 +66,8 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
         watched = readKept(file) { try JSONSerialization.jsonObject(with: $0) as? [String: [[Double]]] } ?? [:]
         wasOn = enabled
         Plugins.shared.modules[VideoPlus.id] = self
+        system.onQuiet = { [weak self] q in if let m = self?.media { self?.tell(m.page, "quiet(q)", ["q": q]) } }
+        system.onChange = { [weak self] in self?.changed() }
         NotificationCenter.default.addObserver(forName: .sfwbPlugins, object: nil, queue: .main) { [weak self] _ in self?.pluginChanged() }
         // A screen was unplugged or its size changed: no button stays out of reach.
         NotificationCenter.default.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { [weak self] _ in
@@ -100,6 +107,7 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
             for name in frames.keys { tell(name, "off()") }
             media = nil
             rates.removeAllObjects()
+            system.reset()
         }
         showButtons()
         changed()
@@ -114,10 +122,11 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
     /// For the tests.
     func eachFrame(_ f: (WKWebView, WKFrameInfo) -> Void) { for p in frames.values { if let w = p.web { f(w, p.frame) } } }
     private func rate(_ web: WKWebView?) -> Double { web.flatMap { rates.object(forKey: $0)?.doubleValue } ?? 1 }
-    /// No skipping of silent parts: WebKit's playback stops for up to 0.7 s at each change of speed once a page listens to
-    /// its sound (measured on macOS 27.2: smooth at a steady speed, so noise removal is fine).
+    /// Silent parts are skipped only with the system sound: WebKit's playback stops for up to 0.7 s at each change of speed
+    /// once a page listens to its sound (measured on macOS 27.2: smooth at a steady speed, so noise removal is fine).
     private func forPage(_ web: WKWebView) -> [String: Any] {
-        ["resume": prefs.resume, "intro": prefs.intro, "next": prefs.next, "silence": false, "noise": prefs.noise, "rate": rate(web)]
+        ["resume": prefs.resume, "intro": prefs.intro, "next": prefs.next, "silence": prefs.silence && hears, "noise": prefs.noise,
+         "host": hears, "rate": rate(web)]
     }
     private func configure(only web: WKWebView? = nil) {
         for (name, p) in frames { if let w = p.web, web == nil || w === web { tell(name, "config(c)", ["c": forPage(w)]) } }
@@ -171,10 +180,12 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
     var state: [String: Any] {
         var m: Any = NSNull()
         if let x = media, let w = x.web { m = ["title": w.title ?? "", "playing": x.playing, "live": x.live, "sound": x.sound as Any? ?? NSNull()] as [String: Any] }
-        return ["media": m, "rate": rate(tab), "prefs": prefs.json, "cannot": ["silence"]]
+        return ["media": m, "rate": rate(tab), "prefs": prefs.json, "cannot": hears ? [String]() : ["silence"],
+                "system": !SystemSound.supported ? "none" : !prefs.system ? "off" : system.blocked ? "blocked" : "on"]
     }
     /// The panel and the buttons show what changed.
     private func changed() {
+        listen()
         guard !telling else { return }
         telling = true
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.03) { [self] in
@@ -183,6 +194,17 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
             buttons.values.forEach { $0.look(prefs, media) }
         }
     }
+    /// The system sound: only while the media in use plays and something needs it.
+    private func listen() {
+        guard enabled, hears, let m = media, let web = m.web, m.playing, m.audible, prefs.noise > 0 || (prefs.silence && !m.live),
+              let pid = VideoPlus.soundProcess(web) else { return system.update(nil) }
+        system.update(.init(pid: pid, noise: prefs.noise, silence: prefs.silence && !m.live, volume: m.volume))
+    }
+    /// The process WebKit plays the pages' sound in.
+    static var soundProcess: (WKWebView) -> pid_t? = { web in
+        guard web.responds(to: NSSelectorFromString("_gpuProcessIdentifier")), let p = web.value(forKey: "_gpuProcessIdentifier") as? Int, p > 0 else { return nil }
+        return pid_t(p)
+    }
     func call(_ name: String, _ args: [String: Any], reply: @escaping (Any?, String?) -> Void) {
         switch name {
         case "state": break
@@ -190,8 +212,10 @@ final class VideoPlus: NSObject, PluginModule, WKScriptMessageHandlerWithReply {
             guard let key = args["key"] as? String, let value = args["value"], prefs.json[key] != nil else { return reply(nil, "Unknown setting.") }
             prefs = Prefs(prefs.json.merging([key: value]) { $1 })
             Plugins.shared.setStorage(VideoPlus.id, "prefs", prefs.json)
+            if key == "system" { system.reset() }
             if key == "buttons" { showButtons() } else if key != "opacity" && key != "hover" { configure() }
             changed()
+        case "soundSettings": SystemSound.openSettings()
         case "rate":
             guard let r = args["rate"] as? Double, r.isFinite, let web = tab else { break }
             rates.setObject(NSNumber(value: min(3, max(0.25, r))), forKey: web)

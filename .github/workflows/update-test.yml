@@ -1,5 +1,5 @@
 # Automatic updates on real Windows and Linux: builds two versions, installs the older one and lets it update itself
-# from a local server (desktop/test/update-ci.js).
+# from a local server (desktop/test/update-ci.js). On Windows the portable zip too (portable-ci.js).
 name: Update test
 on: workflow_dispatch
 permissions:
@@ -31,5 +31,8 @@ jobs:
         run: |
           sudo apt-get update -q && (sudo apt-get install -yq libfuse2t64 xvfb || sudo apt-get install -yq libfuse2 xvfb)
           xvfb-run -a node test/update-ci.js "dist/${{ matrix.old }}" "dist/${{ matrix.new }}" 9.0.1
+      # Before the installer below, while nothing of the app is in the profile.
       - if: runner.os == 'Windows'
+        run: node test/portable-ci.js dist/SFW-Browser-Portable-9.0.0.zip 9.0.1
+      - if: runner.os == 'Windows' && !cancelled()
         run: node test/update-ci.js "dist/${{ matrix.old }}" "dist/${{ matrix.new }}" 9.0.1

@@ -40,6 +40,7 @@ async function visitorHash(req) {
 }
 
 const PLATFORMS = { mac: /macos.*\.zip$/i, win: /\.exe$/i, linux: /\.appimage$/i };
+const PORTABLE = /portable.*\.zip$/i;   // Windows too: counted there, with a link of its own
 const RELEASES = 'https://api.github.com/repos/SFWBrowser/SFW-Browser/releases?per_page=100';
 
 /** The newest release's file for each system: { version, files: { mac: { name, url, size }, ... } }, or null. */
@@ -47,7 +48,7 @@ function latest(releases) {
   const rel = releases.find(r => !r.draft && !r.prerelease);   // what GitHub's /releases/latest answers
   if (!rel) return null;
   const files = {};
-  for (const [os, re] of Object.entries(PLATFORMS)) {
+  for (const [os, re] of Object.entries({ ...PLATFORMS, portable: PORTABLE })) {
     const a = (rel.assets || []).find(x => re.test(x.name));
     if (a) files[os] = { name: a.name, url: a.browser_download_url, size: a.size };
   }
@@ -71,7 +72,7 @@ async function downloads() {
     const releases = (await r.json()).filter(rel => /^v\d/.test(rel.tag_name));
     const d = { total: 0, mac: 0, win: 0, linux: 0, release: latest(releases) };
     for (const rel of releases) for (const a of rel.assets || []) {
-      for (const [os, re] of Object.entries(PLATFORMS)) if (re.test(a.name)) { d[os] += a.download_count; d.total += a.download_count; }
+      for (const [os, re] of [...Object.entries(PLATFORMS), ['win', PORTABLE]]) if (re.test(a.name)) { d[os] += a.download_count; d.total += a.download_count; }
     }
     mem = { t: Date.now(), d };
     await redis(['SET', 'downloads', JSON.stringify(mem)]).catch(() => {});

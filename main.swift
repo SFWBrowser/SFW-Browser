@@ -7,6 +7,8 @@ import Carbon.HIToolbox
 let appName = "SFW Browser"
 let defaults = UserDefaults.standard
 let safariUA = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15"
+/// What a tab says it is while it shows the mobile sites.
+let phoneUA = "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Mobile/15E148 Safari/604.1"
 let fillJS = Bundle.main.url(forResource: "fill", withExtension: "js").flatMap { try? String(contentsOf: $0, encoding: .utf8) }
 let supportDir: URL = {
     let d = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -356,6 +358,8 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         disguiseNote.font = .systemFont(ofSize: 11)
         disguiseNote.textColor = .secondaryLabelColor
 
+        for n in [restoreNote, disguiseNote] { n.preferredMaxLayoutWidth = 360 }   // else their second line isn't in fittingSize
+
         let keyRow = NSStackView(views: [keyPopup, record])
         let coverRow = NSStackView(views: [coverPopup, siteField, fileLabel, chooseFile])
         let keepRow = NSStackView(views: [keepReady, keepNote])
@@ -535,6 +539,13 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
 
     /// First launch: the same settings in a dialog.
     static func firstLaunch() {
+        let (alert, v) = firstLaunchAlert()
+        alert.runModal()
+        v.siteChanged()
+        defaults.set(true, forKey: "panicSetUp")
+        (NSApp.delegate as? AppDelegate)?.registerPanic()
+    }
+    static func firstLaunchAlert() -> (NSAlert, PanicSettingsView) {
         let alert = NSAlert()
         alert.messageText = "Set up your panic key"
         alert.informativeText = "Press it anywhere, even while another app is in front. You can change all of this later in Settings (⌘,)."
@@ -542,10 +553,13 @@ final class PanicSettingsView: NSView, NSTextFieldDelegate {
         let v = PanicSettingsView()
         v.frame.size = v.fittingSize
         alert.accessoryView = v
-        alert.runModal()
-        v.siteChanged()
-        defaults.set(true, forKey: "panicSetUp")
-        (NSApp.delegate as? AppDelegate)?.registerPanic()
+        // A website or a file needs one more row than the search page.
+        NotificationCenter.default.addObserver(forName: .sfwbPanicPrefs, object: nil, queue: nil) { [weak alert, weak v] _ in
+            guard let alert, let v, v.frame.size != v.fittingSize else { return }
+            v.frame.size = v.fittingSize
+            alert.layout()
+        }
+        return (alert, v)
     }
 }
 
@@ -855,6 +869,8 @@ final class TabView: NSView {
 extension WKWebView {
     /// A private tab: nothing it does is kept (see NetworkRoute.privateStore).
     var isPrivate: Bool { !configuration.websiteDataStore.isPersistent }
+    /// Sites give this tab their version for phones.
+    var isMobile: Bool { get { customUserAgent == phoneUA } set { customUserAgent = newValue ? phoneUA : safariUA } }
 }
 
 final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDelegate, NSSearchFieldDelegate, NSWindowDelegate, NSPopoverDelegate,
@@ -902,6 +918,8 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }()
     var pinButton: NSButton!
     var opacityButton: NSButton!
+    var mobileButton: NSButton!
+    var wideWidth: CGFloat?   // the window's width before Mobile Site made it a phone's
     var shieldButton: NSButton!
     let pluginBar = PluginBar()
     let findBar = DragView()
@@ -914,7 +932,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     var barHeightConstraint: NSLayoutConstraint!
     let revealZone: CGFloat = 6
 
-    init(urls: [URL], selected: Int = 0) {
+    init(urls: [URL], selected: Int = 0, mobile: Set<Int> = []) {
         let w = BrowserWindow(contentRect: NSRect(x: 0, y: 0, width: 960, height: 620),
                               styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
                               backing: .buffered, defer: false)
@@ -959,7 +977,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         if !w.setFrameUsingName("SFWBMain") { w.center() }
         w.setFrameAutosaveName("SFWBMain")
 
-        for u in (urls.isEmpty ? [nil] : urls.map { Optional($0) }) { addTab(u, select: false) }
+        for (i, u) in (urls.isEmpty ? [nil] : urls.map { Optional($0) }).enumerated() { addTab(u, select: false, mobile: mobile.contains(i)) }
         select(min(max(0, selected), tabs.count - 1))
         prepareCover()
     }
@@ -977,9 +995,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     // MARK: tabs
     /// A tab's web view. `opened`: the configuration WebKit passes for a window a page opens; it already carries the
     /// opener's scripts and handlers, and keeps window.opener and any POST body.
-    func makeWebView(_ opened: WKWebViewConfiguration? = nil, secret: Bool = false) -> WKWebView {
+    func makeWebView(_ opened: WKWebViewConfiguration? = nil, secret: Bool = false, mobile: Bool = false) -> WKWebView {
         let v = WKWebView(frame: .zero, configuration: opened ?? newConfiguration(secret: secret))
-        v.customUserAgent = safariUA
+        v.isMobile = mobile
         v.allowsBackForwardNavigationGestures = true
         v.allowsMagnification = true
         v.navigationDelegate = self
@@ -1009,8 +1027,9 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
 
     @discardableResult
-    func addTab(_ url: URL?, select sel: Bool = true, at index: Int? = nil, configuration: WKWebViewConfiguration? = nil, secret: Bool = false) -> WKWebView {
-        let v = makeWebView(configuration, secret: secret)
+    func addTab(_ url: URL?, select sel: Bool = true, at index: Int? = nil, configuration: WKWebViewConfiguration? = nil, secret: Bool = false,
+                mobile: Bool = false) -> WKWebView {
+        let v = makeWebView(configuration, secret: secret, mobile: mobile)
         let i = index ?? tabs.count
         tabs.insert(v, at: i)
         if i <= current && tabs.count > 1 && !sel { current += 1 }
@@ -1112,10 +1131,10 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
     }
 
     /// The tabs worth restoring (web pages), and which of them is selected.
-    var sessionTabs: (urls: [String], selected: Int?) {
+    var sessionTabs: (urls: [String], selected: Int?, mobile: [Int]) {
         let kept = tabs.enumerated().filter { !$1.isPrivate }.compactMap { i, v in (heldLoads[ObjectIdentifier(v)] ?? v.url).map { (i, $0.absoluteString) } }
             .filter { $0.1.hasPrefix("http") && $0.1.count <= History.maxURL }
-        return (kept.map(\.1), kept.firstIndex { $0.0 == current })
+        return (kept.map(\.1), kept.firstIndex { $0.0 == current }, kept.indices.filter { tabs[kept[$0].0].isMobile })
     }
 
     lazy var tabBarMenu: NSMenu = {
@@ -1123,7 +1142,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         for (title, sel) in [("New Tab", #selector(newTab)), ("New Private Tab", #selector(newPrivateTab)), ("Reopen Closed Tab", #selector(reopenClosedTab)), ("", nil),
                              ("History", #selector(showHistory)), ("Bookmark Manager", #selector(showBookmarks)),
                              ("Show Bookmarks Bar", #selector(toggleBookmarksBar)), ("Downloads", #selector(showDownloads)), ("Plugins", #selector(showPlugins)),
-                             ("Find on Page", #selector(showFind)), ("", nil),
+                             ("Find on Page", #selector(showFind)), ("Mobile Site", #selector(toggleMobile)), ("", nil),
                              ("Settings…", #selector(openSettings)), ("Report a Problem…", #selector(reportProblem))] as [(String, Selector?)] {
             guard let sel else { m.addItem(.separator()); continue }
             let i = NSMenuItem(title: title, action: sel, keyEquivalent: ""); i.target = self; m.addItem(i)
@@ -1160,6 +1179,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
         barHeightConstraint.constant = barHeight
     }
     func validateMenuItem(_ item: NSMenuItem) -> Bool {
+        if item.action == #selector(toggleMobile) { item.state = web.isMobile ? .on : .off }
         if item.action == #selector(toggleClickThrough) { item.state = clickThrough ? .on : .off }
         if item.action == #selector(toggleBookmarksBar) { item.title = BookmarkBar.shown ? "Hide Bookmarks Bar" : "Show Bookmarks Bar" }
         return true
@@ -1293,6 +1313,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
 
         pinButton = button("pin", "Keep on top", #selector(togglePin))
         shieldButton = button("shield.lefthalf.filled", "Ad blocker, VPN and DNS", #selector(toggleShield(_:)))
+        mobileButton = button("iphone", "", #selector(toggleMobile))
         opacityButton = button("circle.lefthalf.filled", "Opacity and letting clicks through", #selector(toggleOpacity(_:)))
         let tools = NSStackView(views: [button("xmark", "Close window", #selector(closeWindow)),
                                         button("chevron.left", "Back", #selector(back)),
@@ -1300,6 +1321,7 @@ final class BrowserController: NSWindowController, WKNavigationDelegate, WKUIDel
                                         button("arrow.clockwise", "Reload", #selector(reload)),
                                         urlField,
                                         button("arrow.up.left.and.arrow.down.right", "Fill window with video (⇧⌘F)", #selector(toggleFill)),
+                                        mobileButton,
                                         shieldButton,
                                         pluginBar,
                                         opacityButton,
@@ -1528,6 +1550,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         guard !tabs.isEmpty else { return }
         updateShield()
         updateStar()
+        updateMobile()
         let u = heldLoads[ObjectIdentifier(web)] ?? web.url
         urlField.placeholderString = web.isPrivate ? "Private tab: search or enter address" : "Search or enter address"
         urlField.stringValue = (u == nil || u?.absoluteString == "about:blank") ? "" : u!.absoluteString
@@ -1544,6 +1567,57 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         if let u = URL(string: s) { load(u, in: web) }
         window?.makeFirstResponder(web)
         scheduleHide()
+    }
+    // MARK: mobile sites
+    static let phoneWidth: CGFloat = 430
+    /// Shows the site's version for phones in this tab, or the usual one again. Many sites choose by the page's width, not
+    /// by what the browser says it is, so a wide window becomes as wide as a phone and gets its width back afterwards.
+    @objc func toggleMobile() {
+        web.isMobile.toggle()
+        updateMobile()
+        fitPhone(web.isMobile)
+        if let u = web.url, u.scheme == "http" || u.scheme == "https" {
+            let plain = Self.withoutDesktopMark(u)
+            if plain == u { web.reload() } else { load(plain, in: web) }
+        }
+        (NSApp.delegate as? AppDelegate)?.saveSession()
+    }
+    /// YouTube sends a computer from m.youtube.com to www with app=desktop in the address, and that keeps the desktop site
+    /// for a phone too.
+    static func withoutDesktopMark(_ u: URL) -> URL {
+        guard let h = u.host, h == "youtube.com" || h.hasSuffix(".youtube.com"), var c = URLComponents(url: u, resolvingAgainstBaseURL: false),
+              let q = c.queryItems, q.contains(where: { $0.name == "app" }) else { return u }
+        let rest = q.filter { $0.name != "app" }
+        c.queryItems = rest.isEmpty ? nil : rest
+        return c.url ?? u
+    }
+    func fitPhone(_ on: Bool) {
+        guard let w = window, !w.styleMask.contains(.fullScreen) else { return }
+        var f = w.frame, to: CGFloat
+        if on {
+            guard f.width > 600 else { return }
+            wideWidth = f.width
+            to = Self.phoneWidth
+        } else {
+            guard let wide = wideWidth else { return }
+            wideWidth = nil
+            guard abs(f.width - Self.phoneWidth) < 2 else { return }   // resized since: it stays as it is
+            to = wide
+        }
+        // The side nearer to the screen's edge stays where it is.
+        if let s = (w.screen ?? NSScreen.main)?.visibleFrame {
+            if f.midX > s.midX { f.origin.x += f.width - to }
+            f.origin.x = max(s.minX, min(f.origin.x, s.maxX - to))
+        }
+        f.size.width = to
+        w.setFrame(f, display: true, animate: w.isVisible && !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion)
+    }
+    func updateMobile() {
+        let on = web.isMobile, tip = (on ? "Show the desktop site" : "Show the mobile site") + " (⇧⌘M)"
+        mobileButton.contentTintColor = on ? .controlAccentColor : nil
+        mobileButton.toolTip = tip
+        mobileButton.setAccessibilityLabel("Mobile site")
+        mobileButton.setAccessibilityValue(on ? "on" : "off")
     }
     @objc func focusAddress() { showBar(); window?.makeFirstResponder(urlField); urlField.currentEditor()?.selectAll(nil) }
     @objc func back() { web.goBack() }
@@ -1722,7 +1796,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         // ⌘-click a link: open it in a background tab.
         if action.navigationType == .linkActivated, action.modifierFlags.contains(.command),
            let u = action.request.url, let i = tabs.firstIndex(of: webView) {
-            addTab(u, select: false, at: i + 1, secret: webView.isPrivate)
+            addTab(u, select: false, at: i + 1, secret: webView.isPrivate, mobile: webView.isMobile)
             decisionHandler(.cancel); return
         }
         if action.targetFrame?.isMainFrame == true, !action.shouldPerformDownload {
@@ -1750,7 +1824,7 @@ shieldButton.toolTip = (!AdBlock.enabled ? "The ad blocker is off."
         // target=_blank and window.open: a new tab next to this one, made with the configuration WebKit passes and
         // returned to it, so WebKit loads it (POST bodies included) and the page keeps its window.opener (sign-in pop-ups).
         guard let i = tabs.firstIndex(of: webView) else { return nil }
-        let v = addTab(nil, at: i + 1, configuration: configuration)
+        let v = addTab(nil, at: i + 1, configuration: configuration, mobile: webView.isMobile)
         window?.makeFirstResponder(v)   // the page, not the address field: WebKit loads it as soon as it's returned
         scheduleHide()
         return v
@@ -1863,7 +1937,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
             FastDownloads.shared.start()
             if self.controllers.isEmpty {
                 let urls = (defaults.stringArray(forKey: "lastTabs") ?? []).compactMap(URL.init(string:))
-                self.open(urls.isEmpty ? [URL(string: "https://www.google.com")!] : urls, selected: defaults.integer(forKey: "lastSelected"))
+                self.open(urls.isEmpty ? [URL(string: "https://www.google.com")!] : urls, selected: defaults.integer(forKey: "lastSelected"),
+                          mobile: urls.isEmpty ? [] : Set(defaults.array(forKey: "lastMobile") as? [Int] ?? []))
             }
             Updates.shared.mayRestart = { !self.panicked && VideoDownloader.shared.jobs.isEmpty && NSApp.modalWindow == nil && defaults.bool(forKey: "panicSetUp")
                 && NetworkRoute.privateStore == nil }
@@ -1877,7 +1952,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
         NSApp.activate(ignoringOtherApps: true)
     }
     func applicationShouldTerminateAfterLastWindowClosed(_ a: NSApplication) -> Bool { true }
-    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VideoDownloader.shared.stopAll(); VideoPlus.shared.save(); VPN.shared.stop() }
+    func applicationWillTerminate(_ n: Notification) { FastDownloads.shared.stopNow(); VideoDownloader.shared.stopAll(); VideoPlus.shared.save(); VideoPlus.shared.system.close(); VPN.shared.stop() }
     func applicationShouldHandleReopen(_ a: NSApplication, hasVisibleWindows: Bool) -> Bool {
         if panicked { togglePanic() }
         return true
@@ -1885,8 +1960,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     func application(_ application: NSApplication, open urls: [URL]) {
         if let c = current { urls.forEach { c.addTab($0) } } else { open(urls) }
     }
-    func open(_ urls: [URL], selected: Int = 0) {
-        let c = BrowserController(urls: urls, selected: selected)
+    func open(_ urls: [URL], selected: Int = 0, mobile: Set<Int> = []) {
+        let c = BrowserController(urls: urls, selected: selected, mobile: mobile)
         if let last = controllers.last?.window, let w = c.window {
             w.setFrameTopLeftPoint(w.cascadeTopLeft(from: NSPoint(x: last.frame.minX, y: last.frame.maxY)))
         }
@@ -1901,14 +1976,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
     }
     /// Every window's tabs, in window order, and the selected tab of the front window: reopened at the next launch.
     func saveSession() {
-        var urls: [String] = [], selected = 0
+        var urls: [String] = [], selected = 0, mobile: [Int] = []
         for c in controllers {
             let t = c.sessionTabs
             if c === current, let i = t.selected { selected = urls.count + i }
+            mobile += t.mobile.map { urls.count + $0 }
             urls += t.urls
         }
         defaults.set(urls, forKey: "lastTabs")
         defaults.set(selected, forKey: "lastSelected")
+        defaults.set(mobile, forKey: "lastMobile")
     }
     @objc func checkForUpdates(_ s: Any?) { showSettings(s); Updates.shared.check() }
     @objc func showSettings(_ s: Any?) { SettingsController.shared.showWindow(nil); NSApp.activate(ignoringOtherApps: true) }
@@ -2079,6 +2156,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuItemValidation {
                      .separator(),
                      item("Hide Bookmarks Bar", #selector(B.toggleBookmarksBar), "b", [.command, .shift]),
                      .separator(),
+                     item("Mobile Site", #selector(B.toggleMobile), "m", [.command, .shift]),
                      item("Fill Window with Video", #selector(B.toggleFill), "f", [.command, .shift]),
                      item("Enter Full Screen", #selector(NSWindow.toggleFullScreen(_:)), "f", [.command, .control]),
                      .separator(),

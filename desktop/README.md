@@ -20,8 +20,8 @@ other than the usual place (handy for trying things out).
 ## Build
 
 ```sh
-npm run dist:win     # dist/SFW-Browser-Setup-0.6.0.exe, an installer with a setup wizard (x64)
-npm run dist:linux   # dist/SFW-Browser-0.6.0.AppImage (x64)
+npm run dist:win     # dist/SFW-Browser-Setup-<version>.exe, an installer with a setup wizard, and SFW-Browser-Portable-<version>.zip (x64)
+npm run dist:linux   # dist/SFW-Browser-<version>.AppImage (x64)
 ```
 
 Both first run `scripts/helpers.js`, which puts the helpers in `helpers/<win|mac|linux>/`: wireproxy (userspace
@@ -32,6 +32,11 @@ running from source), all checked against pinned checksums. `aria2c-LICENSE.txt`
 its source is. Building needs Go and an internet connection the first time. The plugins in `../plugins` go into the
 app's resources. Video Downloader's yt-dlp and ffmpeg aren't bundled: the app downloads them into
 `userData/helpers/video/` when that plugin is turned on (see `../plugins/SPEC.md` and `../scripts/video-helpers.sh`).
+
+The portable zip (`scripts/portable.js`) is the same app with a `data` folder beside it, and that folder is what makes it
+portable: settings, tabs, history and bookmarks go there. Cookies and passwords go into `data/computers/<this computer
+and user>`, because Windows encrypts them for one user on one computer, and Chromium replaces a key it can't open. It says
+when a new version is out but doesn't install it.
 
 Nothing is signed. The Windows installer builds on macOS and Linux too, and so does the AppImage on macOS.
 Windows SmartScreen warns about unsigned installers: click More info, then Run anyway.
@@ -47,6 +52,8 @@ npm run test:hardening  # permissions, the VPN holding pages, panic, session sav
 npm run test:plugins # plugins and Fast Downloads end to end, offline (needs aria2c from npm run helpers); SHOTS=<folder> keeps screenshots
 npm run test:video   # Video Downloader end to end, offline: downloading its helpers, then saving videos (needs ../scripts/video-helpers.sh run once)
 npm run test:private # private tabs end to end, offline
+npm run test:mobile  # mobile sites end to end, offline
+npm run test:portable # the portable version's folder, "another computer" and its update note, offline; the real zip: test/portable-ci.js
 node test/vpn.e2e.js # the VPN: traffic leaves through WARP, then Tor (needs the internet and npm run helpers)
 ```
 
@@ -93,7 +100,7 @@ old file as `bookmarks-v1.json`.
   | Alt+Left / Alt+Right | Back / forward |
 
   There is no menu bar: right-click the tab bar for New Tab, New Private Tab, Reopen Closed
-  Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, import and export, and Settings.
+  Tab, History, Bookmark Manager, Show/Hide Bookmarks Bar, Downloads, Find on Page, Mobile Site, import and export, and Settings.
   Double-click the empty tab bar to maximize the window, and again to restore it.
 - Opacity works on Windows. On Linux the slider does nothing yet (Electron's `setOpacity` has no effect there): the next milestone.
 - Chrome 127 and later lock cookies on Windows with app-bound encryption ("v20"), which only Chrome itself can read.

@@ -11,7 +11,9 @@
 </style></head>
 <body><div id="box"><span id="text" role="status"></span><button id="later" title="It installs the next time the browser opens">Not now</button></div>
 <script>
-sfwb.on('update', t => { document.getElementById('text').textContent = t; });
-document.getElementById('later').onclick = () => sfwb.invoke('updateDecline');
-sfwb.invoke('updateNote').then(t => { document.getElementById('text').textContent = t || ''; });
+const later = document.getElementById('later'), tip = later.title;
+const show = t => { document.getElementById('text').textContent = t || ''; later.title = /is out/.test(t) ? '' : tip; };
+sfwb.on('update', show);
+later.onclick = () => sfwb.invoke('updateDecline');
+sfwb.invoke('updateNote').then(show);
 </script></body></html>

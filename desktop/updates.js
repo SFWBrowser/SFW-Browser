@@ -13,16 +13,20 @@ const lib = require('./lib');
 const BASE = process.env.SFWB_UPDATE_BASE || 'https://github.com/SFWBrowser/SFW-Browser/releases';
 const KEY = process.env.SFWB_UPDATE_KEY || lib.UPDATE_KEY;
 const WIN = process.platform === 'win32', IMAGE = process.env.APPIMAGE;
+// The portable Windows version is a zip with a "data" folder beside the app, where it keeps everything (main.js). It says
+// when a new version is out but doesn't put it in: the installer would install another copy. The variable is for the tests.
+const PORTABLE = process.env.SFWB_PORTABLE || (WIN && app.isPackaged && path.join(path.dirname(process.execPath), 'data'));
+const portable = !!PORTABLE && fs.existsSync(PORTABLE);
 const EVERY = 6 * 3600e3;
 
 let ctx = null;            // { route(), changed(), mayRestart(), get/set automatic, get/set tried }
-let state = 'idle';        // idle | held | checking | latest | downloading | ready | failed | unsupported
+let state = 'idle';        // idle | held | checking | latest | downloading | ready | failed | unsupported | out (portable)
 let version = '', progress = 0, error = '';
 let busy = false, atLaunch = false, launched = 0, used = false, declined = false;
 
 const folder = () => path.join(app.getPath('userData'), 'update');
 /** What this copy can be replaced by: the installed Windows app, or an AppImage. */
-const kind = () => app.isPackaged && WIN ? 'win' : app.isPackaged && process.platform === 'linux' && IMAGE ? 'linux' : null;
+const kind = () => portable ? null : app.isPackaged && WIN ? 'win' : app.isPackaged && process.platform === 'linux' && IMAGE ? 'linux' : null;
 /** The newer version that is downloaded, checked and waiting: { version, file, sha256 }, or null. */
 function waiting() {
   try {
@@ -67,7 +71,7 @@ function install(c = ctx) {
 
 function done(s, more) {
   busy = false;
-  const w = waiting();
+  const w = kind() && waiting();
   if (w) { version = w.version; set('ready'); } else set(s, more);
   if (w && ctx.automatic && atLaunch && !declined && !used && Date.now() - launched < 90e3 && ctx.tried !== w.version && ctx.mayRestart() && writable()) restart();
 }
@@ -76,9 +80,9 @@ function restart() {
 }
 
 async function check() {
-  if (!kind()) return set('unsupported');
+  if (!kind() && !portable) return set('unsupported');
   if (busy) return;
-  const w = waiting(), route = ctx.route();
+  const w = kind() && waiting(), route = ctx.route();
   if (w) { version = w.version; set('ready'); }   // a still newer one may replace it below
   if (route.hold) { if (!w) set('held'); return; }
   busy = true;
@@ -92,9 +96,10 @@ async function check() {
     if (!res.ok) return done('failed', `Couldn't check for updates: the server answered ${res.status}.`);
     const m = lib.updateManifest(await res.text(), KEY);
     if (!m) return done('failed', "The update isn't signed by SFW Browser, so it was ignored.");
-    const f = m.files[kind()];
+    const f = m.files[kind() || 'win'];
     if (!f || !lib.newerVersion(m.version, w?.version || app.getVersion())) return done('latest');
     version = m.version;
+    if (portable) return done('out');
     progress = 0;
     set('downloading');
     const r = await get(`/download/v${m.version}/${f.name}`);
@@ -144,18 +149,18 @@ module.exports = {
     webContents.getAllWebContents().forEach(watch);
     app.on('web-contents-created', (_e, wc) => watch(wc));
     setInterval(() => { atLaunch = false; if (ctx.automatic) check(); }, EVERY).unref();
-    if (!kind()) set('unsupported'); else if (ctx.automatic) clean.then(check);
+    if (!kind() && !portable) set('unsupported'); else if (ctx.automatic) clean.then(check);
   },
-  check, restart,
+  check, restart, portable: portable && PORTABLE,
   decline() { declined = true; ctx.changed(); },
   routeChanged() { if (state === 'held') check(); },
-  /** The note in the window: only for the update at launch, while it may still restart the browser. */
-  note: () => state === 'downloading' && atLaunch && !declined && !used && ctx.automatic && writable() ? `Updating to ${version}: ${Math.floor(progress * 100)}%` : null,
+  /** The note in the window: only for the update at launch, while it may still restart the browser (the portable version: until it's sent away). */
+  note: () => state === 'out' && atLaunch && !declined && ctx.automatic ? `${version} is out: see Settings` : state === 'downloading' && atLaunch && !declined && !used && ctx.automatic && writable() ? `Updating to ${version}: ${Math.floor(progress * 100)}%` : null,
   status() {
     const v = `Version ${app.getVersion()}`;
     return { ready: state === 'ready', text: {
       idle: v, unsupported: `${v}. This copy can't update itself.`, held: `${v}. Waiting for the VPN to connect.`, checking: 'Checking for updates…',
-      latest: `${v} is the newest.`, downloading: `Downloading ${version}: ${Math.floor(progress * 100)}%`,
+      latest: `${v} is the newest.`, out: `${v}. ${version} is out: download the portable zip from the website and replace everything but the data folder.`, downloading: `Downloading ${version}: ${Math.floor(progress * 100)}%`,
       ready: writable() ? `${version} is ready: it installs the next time the browser opens.` : `${version} is ready. Installing it needs an administrator.`,
     }[state] ?? error };
   },

@@ -76,6 +76,20 @@ NSApp.setActivationPolicy(.prohibited)
 DispatchQueue.main.asyncAfter(deadline: .now() + 150) { print("FAIL took too long"); exit(1) }
 final class Off: NSWindow { override func constrainFrameRect(_ r: NSRect, to s: NSScreen?) -> NSRect { r } }
 MediaButton.shift = 20000
+/// The system sound without macOS: nothing here asks for a permission or listens to anything.
+final class FakeSound: SoundSource {
+    static var opened: [FakeSound] = [], allowed = false
+    let pid: pid_t, replace: Bool
+    var quiet = false, stopped = false, last: (noise: Int, silence: Bool, volume: Double)?
+    init(_ p: pid_t, _ r: Bool) { pid = p; replace = r; FakeSound.opened.append(self) }
+    var heard: Bool { FakeSound.allowed }
+    var silent: Bool { FakeSound.allowed && quiet }
+    func set(noise: Int, silence: Bool, volume: Double) { last = (noise, silence, volume) }
+    func stop() { stopped = true }
+    static var live: [FakeSound] { opened.filter { !$0.stopped } }
+}
+SystemSound.open = { FakeSound($0, $1) }
+SystemSound.patience = 1; SystemSound.linger = 0.5
 let P = Plugins.shared, plus = VideoPlus.shared, id = VideoPlus.id
 let base = "http://127.0.0.1:\(port)/f/"
 
@@ -307,6 +321,99 @@ let t0 = num(talk, "v.currentTime"), at0 = Date(); pause(4)
 let went = (num(talk, "v.currentTime") - t0) / Date().timeIntervalSince(at0)
 check(abs(went - 1) < 0.05, String(format: "and it plays on evenly: %.2f", went))
 
+// MARK: the system sound (systemsound.swift), with a stand-in for macOS
+check(FakeSound.opened.isEmpty && !plus.prefs.system, "off by default, and macOS was never asked for its sound")
+// The Mac's Voice does what the pages' does, sample by sample.
+do {
+    let n = 48000 * 4, size = 512
+    var seed: UInt32 = 7, l = [Float](repeating: 0, count: n), r = l
+    func rnd() -> Float { seed = seed &* 1664525 &+ 1013904223; return Float(seed >> 8) / Float(1 << 23) - 1 }
+    for i in 0..<n {
+        let t = Double(i) / 48000, on = t.truncatingRemainder(dividingBy: 1) < 0.4
+        let v = on ? Float((1...5).reduce(0.0) { $0 + sin(2 * .pi * 150 * Double($1) * t) / Double($1) } * 0.08) : 0
+        l[i] = v + rnd() * 0.004; r[i] = v * 0.5 + rnd() * 0.004
+    }
+    func b64(_ a: [Float]) -> String { a.withUnsafeBytes { Data($0).base64EncodedString() } }
+    for (noise, silence) in [(0, true), (1, false), (2, true), (3, true)] {
+        let v = Voice(rate: 48000)
+        v.set(noise: noise, silence: silence, volume: 1)
+        var L = [Float](repeating: 0, count: n), R = L, quiet: [String] = [], was = false
+        for at in stride(from: 0, to: n, by: size) {
+            l.withUnsafeBufferPointer { l in r.withUnsafeBufferPointer { r in L.withUnsafeMutableBufferPointer { L in R.withUnsafeMutableBufferPointer { R in
+                v.run(l.baseAddress! + at, r.baseAddress! + at, 1, L.baseAddress! + at, R.baseAddress! + at, 1, size)
+            } } } }
+            if v.silent != was { was = v.silent; quiet.append("\(at / size)\(was)") }
+        }
+        var got: [String: Any]?, done = false
+        talk.callAsyncJavaScript("""
+        const f = s => new Float32Array(Uint8Array.from(atob(s), c => c.charCodeAt(0)).buffer), l = f(a), r = f(b), L = new Float32Array(l.length), R = new Float32Array(l.length), quiet = [];
+        let at = 0; const v = __sfwbPlus.voice(48000, q => quiet.push(at / size + '' + q)); v.set({ noise, silence, volume: 1 });
+        for (; at < l.length; at += size) v.run(l.subarray(at, at + size), r.subarray(at, at + size), L.subarray(at, at + size), R.subarray(at, at + size));
+        const s = a => { const b = new Uint8Array(a.buffer); let t = ''; for (let i = 0; i < b.length; i += 32768) t += String.fromCharCode(...b.subarray(i, i + 32768)); return btoa(t); };
+        return { L: s(L), R: s(R), quiet };
+        """, arguments: ["a": b64(l), "b": b64(r), "noise": noise, "silence": silence, "size": size], in: nil, in: VideoPlus.world) { r in got = try? r.get() as? [String: Any]; done = true }
+        wait(30) { done }
+        func floats(_ k: String) -> [Float] { (got?[k] as? String).flatMap { Data(base64Encoded: $0) }.map { d in d.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) } } ?? [] }
+        let jl = floats("L"), jr = floats("R")
+        guard jl.count == n, jr.count == n else { check(false, "the page's Voice ran, level \(noise)"); continue }
+        let off = max(zip(L, jl).map { abs($0 - $1) }.max()!, zip(R, jr).map { abs($0 - $1) }.max()!)
+        check(off < 0.001 && quiet == (got?["quiet"] as? [String] ?? ["?"]) && quiet.isEmpty == !silence, "noise \(noise): the same sound as in a page (at most \(off) off), the same silent parts: \(quiet.count)")
+    }
+    // Interleaved in and out, as CoreAudio hands them over, is the same as apart.
+    let a = Voice(rate: 48000), b = Voice(rate: 48000)
+    a.set(noise: 2, silence: false, volume: 1); b.set(noise: 2, silence: false, volume: 1)
+    var x = [Float](repeating: 0, count: 2 * n), X = x, L = l, R = r
+    for i in 0..<n { x[2 * i] = l[i]; x[2 * i + 1] = r[i] }
+    for at in stride(from: 0, to: n, by: 480) {
+        x.withUnsafeBufferPointer { x in X.withUnsafeMutableBufferPointer { X in a.run(x.baseAddress! + 2 * at, x.baseAddress! + 2 * at + 1, 2, X.baseAddress! + 2 * at, X.baseAddress! + 2 * at + 1, 2, 480) } }
+        l.withUnsafeBufferPointer { l in r.withUnsafeBufferPointer { r in L.withUnsafeMutableBufferPointer { L in R.withUnsafeMutableBufferPointer { R in b.run(l.baseAddress! + at, r.baseAddress! + at, 1, L.baseAddress! + at, R.baseAddress! + at, 1, 480) } } } }
+    }
+    check((0..<n).allSatisfy { X[2 * $0] == L[$0] && X[2 * $0 + 1] == R[$0] }, "both ways of laying out the two channels")
+    let still = Voice(rate: 48000)
+    still.set(noise: 0, silence: true, volume: 1)
+    var zeros = [Float](repeating: 0, count: 512)
+    for _ in 0..<100 { zeros.withUnsafeMutableBufferPointer { still.run($0.baseAddress!, $0.baseAddress!, 1, nil, nil, 1, 512) } }
+    check(!still.heard && still.silent, "exact zeros: silent, and nothing was heard")
+    func spent() -> Double { Double(clock_gettime_nsec_np(CLOCK_THREAD_CPUTIME_ID)) / 1e6 }   // this thread's own time: other programs don't count
+    let t0 = spent(), speed = Voice(rate: 48000)
+    speed.set(noise: 3, silence: true, volume: 1)
+    l.withUnsafeBufferPointer { l in L.withUnsafeMutableBufferPointer { L in for at in stride(from: 0, to: n, by: size) { speed.run(l.baseAddress! + at, l.baseAddress! + at, 1, L.baseAddress! + at, L.baseAddress! + at, 1, size) } } }
+    let took = spent() - t0
+    check(took < 2000, String(format: "4 s of sound in %.0f ms (not optimized here)", took))
+}
+set("noise", 0); set("silence", true); set("system", true)
+open(talk, "gaps.html"); _ = js(talk, "v.volume = .0005"); start(talk)   // a video a page listened to keeps its own speed until it loads again
+check(until { FakeSound.live.count == 1 }, "turned on, with a video playing: it listens")
+let one = FakeSound.live.first
+check(one?.pid ?? 0 > 0 && one?.replace == false && one?.last?.silence == true && abs((one?.last?.volume ?? 0) - 0.0005) < 1e-6, "to the process that plays the pages, at the video's volume")
+check(until { plus.state["system"] as? String == "blocked" }, "nothing but zeros: macOS doesn't allow it, and the panel says so")
+check(until { FakeSound.opened.count > 2 } && FakeSound.live.count == 1 && FakeSound.live[0].replace == false, "it tries again now and then, one at a time, and never takes the sound over unheard")
+FakeSound.allowed = true
+check(until { plus.state["system"] as? String == "on" }, "allowed in the meantime: it works")
+FakeSound.live[0].quiet = true
+check(until { num(talk, "v.playbackRate") == 4 }, "a silent part goes fast")
+FakeSound.live[0].quiet = false
+check(until { num(talk, "v.playbackRate") == 1 }, "and the rest at its own speed")
+FakeSound.live[0].quiet = true; _ = until { num(talk, "v.playbackRate") == 4 }
+press("play")
+check(until { yes(talk, "v.paused") } && until { FakeSound.live.isEmpty } && num(talk, "v.playbackRate") == 1, "paused: it stops listening, so the indicator goes")
+press("play")
+check(until { yes(talk, "!v.paused") && FakeSound.live.count == 1 }, "and listens again as it plays")
+set("noise", 2)
+check(until { FakeSound.live.count == 1 && FakeSound.live[0].replace && FakeSound.live[0].last?.noise == 2 }, "noise removal: heard before, so now the sound goes through here")
+_ = js(talk, "v.muted = true")
+check(until { FakeSound.live.isEmpty }, "muted: nothing to listen to")
+_ = js(talk, "v.muted = false"); _ = until { FakeSound.live.count == 1 }
+set("silence", false); set("noise", 0)
+check(until { FakeSound.live.isEmpty }, "neither wanted: it stops")
+set("noise", 1); _ = until { FakeSound.live.count == 1 }
+set("system", false)
+check(FakeSound.live.isEmpty && plus.state["system"] as? String == "off", "turned off: at once")
+let count = FakeSound.opened.count
+pause(1)
+check(FakeSound.opened.count == count, "and it stays off")
+set("silence", false)
+
 // MARK: the panel
 let popup = PluginPopup(P.plugin(id)!)
 counted(popup.web)
@@ -325,6 +432,23 @@ for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] whe
 }
 check(until { (js(popup.web, "return getComputedStyle(document.querySelector('[data-key=resume]')).backgroundColor") as? String) == "rgb(58, 142, 230)" }, "a switch that is on looks on")
 check(js(popup.web, "const i = document.querySelector('[data-key=silence]'); return i.disabled && !i.checked && !document.getElementById('notYet').hidden") as? Bool == true, "skipping silent parts is off, and says why")
+let row = "const i = document.querySelector('[data-key=system]'), d = document.getElementById('ask'); "
+check(js(popup.web, row + "i.click(); return d.open && !i.checked && d.contains(document.activeElement) && document.activeElement.value === 'no'") as? Bool == true && !plus.prefs.system, "the system sound: first the warning, with Cancel at hand")
+let ask1 = js(popup.web, "const r = document.getElementById('ask').getBoundingClientRect(); return r.top >= 0 && r.left >= 0 && r.bottom <= innerHeight && r.right <= innerWidth && /recording indicator/.test(document.getElementById('ask').textContent)")
+check(ask1 as? Bool == true, "all of it in view, naming the recording indicator")
+for (look, name) in [(NSAppearance.Name.darkAqua, "dark"), (.aqua, "light")] where shots != nil {
+    popup.web.appearance = NSAppearance(named: look); pause(0.5)
+    shoot(popup.web, "mac-plus-ask-" + name)
+}
+_ = js(popup.web, "document.querySelector('#ask [value=no]').click()"); pause(0.3)
+check(!plus.prefs.system && js(popup.web, row + "return !d.open && !i.checked") as? Bool == true, "Cancel: it stays off")
+_ = js(popup.web, row + "i.click(); document.querySelector('#ask [value=yes]').click()")
+check(until { plus.prefs.system } && until { js(popup.web, row + "return i.checked && document.querySelector('[data-key=silence]').disabled === false && document.getElementById('notYet').hidden && document.getElementById('blocked').hidden") as? Bool == true }, "Turn On: on, and silent parts can be skipped")
+FakeSound.allowed = false; set("system", false); set("system", true); set("noise", 1)
+check(until { js(popup.web, "return !document.getElementById('blocked').hidden && document.documentElement.scrollHeight <= innerHeight") as? Bool == true }, "not allowed: it says where to allow it, still all in view")
+if shots != nil { shoot(popup.web, "mac-plus-blocked") }
+_ = js(popup.web, "document.querySelector('[data-key=system]').click()")
+check(until { !plus.prefs.system }, "off again without a question")
 _ = js(popup.web, "document.querySelector('[data-id=forward]').click()")
 check(until { plus.buttons.count == 2 }, "a button is picked in it")
 _ = js(popup.web, "document.querySelector('#noise [data-value=\"2\"]').click(); document.querySelector('[data-key=next]').click()")

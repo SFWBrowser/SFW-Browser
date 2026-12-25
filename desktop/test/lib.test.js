@@ -128,3 +128,10 @@ test('ad blocker: lists and scriptlet resources come from the installed package\
   assert.equal(adblock.pinned(resources), resources.replace('/master/', `/${gitHead}/`));
   assert.equal(adblock.pinned('https://easylist.to/easylist/easylist.txt'), 'https://easylist.to/easylist/easylist.txt');
 });
+
+test('mobile sites: YouTube\'s desktop mark leaves the address', () => {
+  const f = lib.withoutDesktopMark;
+  assert.equal(f('https://www.youtube.com/watch?app=desktop&v=abc'), 'https://www.youtube.com/watch?v=abc');
+  assert.equal(f('https://www.youtube.com/?app=desktop'), 'https://www.youtube.com/');
+  for (const u of ['https://www.youtube.com/watch?v=abc', 'https://notyoutube.com/?app=desktop', 'https://example.com/?app=1', 'about:blank', '']) assert.equal(f(u), u);
+});

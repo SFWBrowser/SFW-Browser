@@ -3,7 +3,8 @@
 // is using, does what the floating buttons and the panel ask, and looks after resuming, intros, speed and sound.
 //
 // The host answers webkit.messageHandlers.sfwbPlus. Every message carries `frame`, a random name for this script:
-//   { op: 'hello' }                          -> the settings: { resume, intro, next, silence, noise, rate }
+//   { op: 'hello' }                          -> the settings: { resume, intro, next, silence, noise, rate, host }; host: the
+//                                               browser itself listens to the sound (Mac), and calls quiet() for silent parts
 //   { op: 'media', id, playing, chosen, … }  a media the person chose, or a change in it (see tell())
 //   { op: 'gone', id }, { op: 'bye' }        it left the page; the page is going
 //   { op: 'resume', duration }               -> { time } where this video was left, 0 when not known
@@ -11,7 +12,7 @@
 //   { op: 'rate', rate }                     the site's own speed menu was used
 //   { op: 'next' }                           an episode ended: the host asks the page's top frame for the next one
 // { off: true } to any of them once the plugin is turned off. The host calls __sfwbPlus.run(id, command, value),
-// .config(settings), .next() and .off().
+// .config(settings), .next(), .quiet(yes) and .off().
 (() => {
   const handler = () => window.webkit?.messageHandlers?.sfwbPlus;
   if (!handler()) return;
@@ -143,7 +144,7 @@
   let isQuiet = false;
   function setRate(m) {
     if (m.duration === Infinity) return;   // live
-    const want = isQuiet ? clamp(cfg.rate * 3, 4, 8) : cfg.rate, s = of(m);
+    const want = isQuiet ? clamp(cfg.rate * 3, 4, CHROMIUM ? 8 : 4) : cfg.rate, s = of(m);
     if (s.rate === null && want === 1) return;   // never touched
     s.rate = want;
     if (Math.abs(m.playbackRate - want) > .01) m.playbackRate = want;
@@ -212,7 +213,7 @@
   async function listen(m) {
     const s = of(m), need = cfg.silence || cfg.noise > 0;
     if (wired.has(m)) return tune(m);
-    if (!need || s.sound || m !== current) return;
+    if (!need || cfg.host || s.sound || m !== current) return;
     s.sound = 'asking';
     const at = s.loadedAt, ok = await allowed(m);
     if (s.loadedAt !== at) return;
@@ -253,7 +254,7 @@
   }
   function tune(m) {
     if (!cfg.silence) quiet(m, false);
-    wired.get(m)({ noise: (on && cfg.noise) || 0, silence: on && !!cfg.silence, volume: m.muted ? 0 : m.volume });
+    wired.get(m)({ noise: (on && !cfg.host && cfg.noise) || 0, silence: on && !cfg.host && !!cfg.silence, volume: m.muted ? 0 : m.volume });
   }
 
   /** The sound itself, also run inside an audio worklet, so it uses nothing from outside. Background noise: a spectral
@@ -351,6 +352,6 @@
   watch(document);
   addEventListener('pagehide', () => { if (!on) return; if (current && !current.paused) keep(current, true); post({ op: 'bye' }); });
   addEventListener('pageshow', e => { if (e.persisted && on) post({ op: 'hello' }).then(config); });
-  window.__sfwbPlus = { on: start, off, config, run, next: () => { if (on) next(); }, voice: Voice };
+  window.__sfwbPlus = { on: start, off, config, run, next: () => { if (on) next(); }, quiet: q => { if (on && current && !wired.has(current)) quiet(current, q); }, voice: Voice };
   start();
 })();

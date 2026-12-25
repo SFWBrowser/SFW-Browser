@@ -26,6 +26,7 @@
 <p align="center">
   <a href="#why">Why</a> ·
   <a href="#features">Features</a> ·
+  <a href="#compared-with-other-floating-browsers">Comparison</a> ·
   <a href="#install">Install</a> ·
   <a href="#shortcuts">Shortcuts</a> ·
   <a href="#build">Build</a> ·
@@ -116,6 +117,9 @@ load.
 - **Hide from screen sharing.** A switch in Settings and in the shield's panel keeps the browser's windows out of
   screen sharing, screenshots and recordings on macOS and Windows. Some apps on recent macOS versions capture the
   screen in a way that still shows the window; Linux has no way to do this.
+- **Mobile sites.** The phone button in the toolbar (Ctrl+Shift+M, ⇧⌘M on macOS) shows a site's version for phones in
+  that tab, and makes a wide window as narrow as a phone. Press it again for the usual site and width. Tabs a page opens
+  from it are mobile too, new tabs aren't, and the choice comes back with your tabs after a restart.
 - **Private tabs.** Ctrl+Shift+N opens one, tinted purple. Its cookies, storage and cache stay in memory and go with
   the last private tab; it leaves nothing in the history, the restored session or Reopen Closed Tab. It uses the VPN and
   the ad blocker like any tab. Settings can have the panic key close private tabs for good. Files and bookmarks you
@@ -148,6 +152,26 @@ load.
   </tr>
 </table>
 
+## Compared with other floating browsers
+
+| | SFW Browser | opabrow | Flot | Pennywise |
+|-|-|-|-|-|
+| Last release | December 2026 | August 2026 | September 2024 | June 2019 |
+| macOS, Windows, Linux | ✅ | ✅ | ✅ | ✅ |
+| Always on top, clicks go through | ✅ | ✅ | ✅ | ✅ |
+| See-through on macOS and Windows | ✅ | ✅ | ✅ | ✅ |
+| See-through on Linux | ❌ [next](https://github.com/SFWBrowser/SFW-Browser/issues/3) | ❌ | ✅ | ❌ |
+| Panic key that works from any app | ✅ | ❌ | ❌ | ❌ |
+| Subtitles stay solid while the video fades | ✅ | ❌ | ❌ | ❌ |
+| Ad blocker | ✅ | ❌ | ✅ basic | ❌ |
+| Built-in VPN and secure DNS | ✅ | ❌ | ❌ | ❌ |
+| Hidden from screen sharing | ✅ macOS, Windows | ❌ | ❌ | ❌ |
+| Private tabs | ✅ | ❌ | ❌ | ❌ |
+| Mobile view of a site | ✅ | ✅ | ❌ | ❌ |
+| License | MIT | MPL-2.0 | MIT | MIT |
+
+Checked on 25 December 2026 from each project's README and source code (opabrow 1.0.0, Flot 3.0.0, Pennywise 0.8.0). Something wrong or out of date? Open an issue and we'll fix it.
+
 ## Install
 
 With one command. It downloads the latest release, checks it against its SHA-256 and installs it, without the first-run
@@ -175,7 +199,13 @@ or from [sfwbrowser.vercel.app](https://sfwbrowser.vercel.app), which picks the 
 | --- | --- | --- |
 | macOS 13+, Apple silicon and Intel | `SFW-Browser-macOS-<version>.zip` | Unzip, drag to Applications, then right-click › Open once |
 | Windows 10/11, x64 | `SFW-Browser-Setup-<version>.exe` | A setup wizard; SmartScreen: More info › Run anyway |
+| Windows, without installing | `SFW-Browser-Portable-<version>.zip` | Unzip it anywhere, open `SFW Browser.exe` |
 | Linux, x64 | `SFW-Browser-<version>.AppImage` | `chmod +x SFW-Browser-*.AppImage` and run it |
+
+The portable version keeps settings, tabs, history and bookmarks in its `data` folder, so it can live on a USB stick.
+Windows locks cookies and saved passwords to the computer they were saved on: on another one you sign in again, and the
+first computer's are still there when you come back to it. It tells you when a new version is out; to update, replace
+everything but the `data` folder. The Linux AppImage needs no installing either, but keeps its data in your home folder.
 
 The apps are not signed with a paid certificate, which is why macOS and Windows ask once. If macOS still refuses:
 
@@ -202,6 +232,7 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | Ctrl+Tab, Ctrl+Shift+Tab, Ctrl+1 … Ctrl+9 | Switch tabs |
 | Ctrl+= / Ctrl+- / Ctrl+0 | Zoom |
 | Ctrl+Shift+F | Fill window with video (Esc to leave) |
+| Ctrl+Shift+M | Mobile site / desktop site |
 | F11 | Real fullscreen |
 | Alt+← / Alt+→ | Back / forward |
 | Ctrl+, | Settings |
@@ -209,7 +240,7 @@ Chrome's shortcuts. On macOS use ⌘ where this table says Ctrl.
 | ⌘H, ⌥⌘H, ⌘M (macOS) | Hide, hide others, minimize |
 
 Ctrl-click (⌘-click) a link to open it in a background tab; middle-click a tab to close it. Right-click the tab
-bar for New Tab, Reopen Closed Tab, History, Bookmark Manager, the bookmarks bar, Downloads and Find on Page.
+bar for New Tab, Reopen Closed Tab, History, Bookmark Manager, the bookmarks bar, Downloads, Find on Page and Mobile Site.
 
 ## Build
 
@@ -228,7 +259,7 @@ The Windows and Linux app is Electron, in [`desktop/`](desktop/README.md):
 cd desktop
 npm install
 npm start            # run it
-npm run dist:win     # dist/SFW-Browser-Setup-<version>.exe
+npm run dist:win     # dist/SFW-Browser-Setup-<version>.exe and SFW-Browser-Portable-<version>.zip
 npm run dist:linux   # dist/SFW-Browser-<version>.AppImage
 ```
 
