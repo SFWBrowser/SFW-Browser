@@ -35,6 +35,8 @@
 
 <p align="center"><img src="docs/tour.gif" alt="SafeForWork Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switch, then it hides again" width="860"></p>
 
+<p align="center"><a href="https://sfwbrowser.vercel.app/#tour"><b>Watch the 38-second tour, with sound</b></a></p>
+
 ## Why
 
 A normal browser window is loud: tabs, an address bar, bookmarks, a bright frame. Put a video or an article in
