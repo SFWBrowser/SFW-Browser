@@ -37,7 +37,7 @@ const WAYS = {
   win: { name: 'Windows', how: ['Open PowerShell (Start, type “PowerShell”), paste the command and press Enter.', 'PowerShell\'i açın (Başlat, “PowerShell” yazın), komutu yapıştırıp Enter\'a basın.'], ways: [
     { by: 'PowerShell', run: `irm ${SITE}install.ps1 | iex`, script: 'install.ps1' },
     { by: '<a href="https://learn.microsoft.com/windows/package-manager/winget/" target="_blank" rel="noopener">winget</a>' },
-    { by: '<a href="https://chocolatey.org" target="_blank" rel="noopener">Chocolatey</a>' }] },
+    { by: '<a href="https://chocolatey.org" target="_blank" rel="noopener">Chocolatey</a> <span data-tr="(yönetici olarak)">(as administrator)</span>', run: 'choco install sfw-browser' }] },
   linux: { name: 'Linux', how: ['Open a terminal, paste the command and press Enter. It needs no root, and adds SFW Browser to your applications menu.', 'Bir terminal açın, komutu yapıştırıp Enter\'a basın. Root istemez, SFW Browser\'ı uygulama menünüze ekler.'], ways: [
     { by: 'Terminal', run: `curl -fsSL ${SITE}install.sh | sh`, script: 'install.sh' }] },
 };

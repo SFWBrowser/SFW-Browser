@@ -190,6 +190,9 @@ curl -fsSL https://sfwbrowser.vercel.app/install.sh | sh
 ```powershell
 # Windows, in PowerShell
 irm https://sfwbrowser.vercel.app/install.ps1 | iex
+
+# Windows, with Chocolatey, in PowerShell as administrator
+choco install sfw-browser
 ```
 
 The scripts are [`site/install.sh`](site/install.sh) and [`site/install.ps1`](site/install.ps1).
