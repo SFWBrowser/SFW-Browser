@@ -90,6 +90,26 @@ jobs:
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with: { name: macos, path: "SFW-Browser-macOS-*.zip", overwrite: true }
 
+  # Started by hand on the branch `nightly`: a draft pre-release of that branch, to be looked at and published by hand.
+  # /releases/latest skips pre-releases, so the apps, the site and the install scripts stay on the newest real version.
+  nightly:
+    needs: [windows, linux]
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/nightly'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: { path: files, merge-multiple: true }
+      - env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          V=$(node -p 'require("./desktop/package.json").version'); case "$V" in *-*) ;; *) echo "$V isn't a pre-release version"; exit 1;; esac
+          cd files; ls -l; for f in *; do case "$f" in *"$V"*) ;; *) echo "$f isn't of $V"; exit 1;; esac; done
+          unzip -l SFW-Browser-Portable-*.zip | grep -i 'SFW Browser.exe'
+          sha256sum -- * > SHA256SUMS.txt; cat SHA256SUMS.txt
+          gh release create "$V" ./* --draft --prerelease --latest=false --target "$GITHUB_SHA" --title "$V" --notes "Nightly build."
+
   release:
     needs: [windows, linux, macos, macos-fallback]
     if: >-
