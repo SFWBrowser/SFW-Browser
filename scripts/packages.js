@@ -5,8 +5,34 @@
 const fs = require('node:fs'), path = require('node:path');
 const [version, out, date = new Date().toISOString().slice(0, 10)] = process.argv.slice(2), REPO = 'https://github.com/SFWBrowser/SFW-Browser', SITE = 'https://sfwbrowser.vercel.app/';
 if (!/^\d+\.\d+\.\d+$/.test(version || '') || !out) throw new Error('usage: packages.js <version> <folder> [date]');
+// The package's own page on chocolatey.org: Markdown, 4,000 characters at most. An approved version's text can't be changed, only the next one's.
+const chocoPage = version => `**A see-through browser for the corner of your screen.** SFW Browser (SafeForWork Browser) shows the page and nothing else. Fade the window until the work behind it shows through, keep it on top, and press the panic key when someone walks up.
+
+![SFW Browser over a spreadsheet: the toolbar slides in from the top edge, a tab switches, then the toolbar hides again](https://cdn.jsdelivr.net/gh/SFWBrowser/SFW-Browser@v${version}/docs/tour.gif)
+
+## What it does
+
+- **See-through.** A slider fades the whole window. Subtitles can stay solid while the rest fades.
+- **Panic key.** Alt+Shift+Z works while another app is in front: the video pauses, the sound goes off and the window is gone. Press it again and everything comes back.
+- **Fill the window.** A site's fullscreen button fills the browser window instead of your screen.
+- **Disguise.** Notes, Spreadsheet, Calculator or Calendar: another name and icon on the taskbar.
+- **Always on top**, with a pin to turn it on and off. Clicks can go through to the app behind.
+- **Free VPN, no account.** On by default, for the browser's own traffic only: Cloudflare WARP, or Tor.
+- **Ad blocker and secure DNS**, built in.
+- **Video downloads.** An optional plugin saves the video you are watching for later.
+- **Bring your data.** Bookmarks, history, cookies and passwords from Chrome, Edge, Firefox and others. Nothing leaves your computer.
+
+## Good to know
+
+- It installs for the current user only.
+- The browser also updates itself.
+- Free and open source (MIT). No ads, no account.
+
+[Website](${SITE}) | [The 38-second tour](https://www.youtube.com/watch?v=ZT64StA84pI) | [Source code](${REPO}) | [Report a problem](${REPO}/issues)
+
+For employees, by employee.`;
 const NAME = 'SFW Browser', SHORT = 'Small see-through browser that hides with a panic key';
-const LONG = `SafeForWork Browser shows the page and nothing else. The toolbar waits at the top edge, the whole window can fade until what is behind it shows through, it stays above every other window, and one key makes it disappear. Traffic goes through a free VPN, and ads are blocked before they load.`;
+const LONG = `SafeForWork Browser shows the page and nothing else. The toolbar waits at the top edge, the whole window can fade until what is behind it shows through, it stays above every other window, and a panic key makes it disappear. Traffic goes through a free VPN, and ads are blocked before they load.`;
 const files = (mac, win) => ({
   'homebrew/Casks/sfw-browser.rb': `cask "sfw-browser" do
   version "${version}"
@@ -117,9 +143,7 @@ ManifestVersion: 1.10.0
     <bugTrackerUrl>${REPO}/issues</bugTrackerUrl>
     <tags>sfw-browser browser always-on-top transparent privacy video</tags>
     <summary>${SHORT}</summary>
-    <description>${LONG}
-
-It installs for the current user only. The browser also updates itself.</description>
+    <description>${chocoPage(version)}</description>
     <releaseNotes>${REPO}/releases/tag/v${version}</releaseNotes>
   </metadata>
   <files><file src="tools\\**" target="tools" /></files>

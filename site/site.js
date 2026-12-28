@@ -37,10 +37,14 @@ const WAYS = {
   win: { name: 'Windows', how: ['Open PowerShell (Start, type “PowerShell”), paste the command and press Enter.', 'PowerShell\'i açın (Başlat, “PowerShell” yazın), komutu yapıştırıp Enter\'a basın.'], ways: [
     { by: 'PowerShell', run: `irm ${SITE}install.ps1 | iex`, script: 'install.ps1' },
     { by: '<a href="https://learn.microsoft.com/windows/package-manager/winget/" target="_blank" rel="noopener">winget</a>' },
-    { by: '<a href="https://chocolatey.org" target="_blank" rel="noopener">Chocolatey</a> <span data-tr="(yönetici olarak)">(as administrator)</span>', run: 'choco install sfw-browser' }] },
+    { by: '<a href="https://community.chocolatey.org/packages/sfw-browser" target="_blank" rel="noopener">Chocolatey</a> <span data-tr="(yönetici olarak)">(as administrator)</span>', run: 'choco install sfw-browser' }] },
   linux: { name: 'Linux', how: ['Open a terminal, paste the command and press Enter. It needs no root, and adds SFW Browser to your applications menu.', 'Bir terminal açın, komutu yapıştırıp Enter\'a basın. Root istemez, SFW Browser\'ı uygulama menünüze ekler.'], ways: [
     { by: 'Terminal', run: `curl -fsSL ${SITE}install.sh | sh`, script: 'install.sh' }] },
 };
+// The Chocolatey badge, under the commands for every system: it has our package's page behind it and its own command to copy.
+const BAR = '<svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><path d="M2 3h5v4H2zM9 3h5v4H9zM2 9h5v4H2zM9 9h5v4H9z" fill="currentColor"/></svg>';
+const CHOCO = `<a href="https://community.chocolatey.org/packages/sfw-browser" target="_blank" rel="noopener">${BAR} Chocolatey</a>`;
+const COPY = '<button class="btn copy" type="button"><span data-tr="Kopyala">Copy</span><span data-tr="Kopyalandı" hidden>Copied</span></button>';
 const tr = (en, t) => `<span data-tr="${t}">${en}</span>`;
 const install = document.querySelector('[data-install]');
 if (install) install.innerHTML = `
@@ -48,13 +52,15 @@ if (install) install.innerHTML = `
     <div class="ways-os" role="group" aria-label="System" data-tr-aria="Sistem">${Object.entries(WAYS).map(([os, w]) => `<button type="button" data-way="${os}">${w.name}</button>`).join('')}</div>
     ${Object.entries(WAYS).map(([os, w]) => `<div data-ways="${os}"><p class="ways-how">${tr(...w.how)}</p><ul>${w.ways.map(x => `<li>
       <span class="ways-by">${x.tr ? tr(x.by, x.tr) : x.by}</span>${x.run ? `<code tabindex="0">${x.run}</code>
-      <button class="btn copy" type="button"><span data-tr="Kopyala">Copy</span><span data-tr="Kopyalandı" hidden>Copied</span></button>` : `<span class="ways-soon">${tr('Coming soon.', 'Yakında.')}</span>`}
+      ${COPY}` : `<span class="ways-soon">${tr('Coming soon.', 'Yakında.')}</span>`}
     </li>`).join('')}</ul>${w.ways.filter(x => x.script).slice(0, 1).map(x => `<p class="ways-read"><a href="${SCRIPTS}${x.script}" target="_blank" rel="noopener">${tr('Read the script first', 'Önce betiği okuyun')}</a></p>`).join('')}</div>`).join('')}
+    <div class="choco" aria-label="Chocolatey" role="group"><span class="choco-by">${CHOCO}<span data-tr="Windows, yönetici">Windows, admin</span></span><code tabindex="0">choco install sfw-browser</code>${COPY}</div>
     <p class="ways-live" role="status"></p>
   </div>`;
 function showWays(os) {
   for (const b of install.querySelectorAll('[data-way]')) b.setAttribute('aria-pressed', b.dataset.way === os);
   for (const d of install.querySelectorAll('[data-ways]')) d.hidden = d.dataset.ways !== os;
+  install.querySelector('.choco').hidden = os === 'win';   // there it's already in the list
 }
 install?.addEventListener('click', async e => {
   const os = e.target.closest('[data-way]'), copy = e.target.closest('.copy');

@@ -6,12 +6,13 @@
 
 <p align="center">
   <b>Safe for Work Browser: a see-through browser for the corner of your screen.</b><br>
-  Only the page shows. Fade it over your work, keep it on top, and make it vanish with one key.
+  Only the page shows. Fade it over your work, keep it on top, and make it vanish with the panic key.
 </p>
 
 <p align="center">
   <a href="https://sfwbrowser.vercel.app"><img alt="Website" src="https://img.shields.io/badge/website-sfwbrowser.vercel.app-0d1117?style=for-the-badge&logo=vercel&logoColor=white"></a>
   <a href="https://github.com/SFWBrowser/SFW-Browser/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/SFWBrowser/SFW-Browser?style=for-the-badge&label=download&color=2ea043"></a>
+  <a href="https://community.chocolatey.org/packages/sfw-browser"><img alt="Chocolatey package" src="https://img.shields.io/chocolatey/v/sfw-browser?style=for-the-badge&label=chocolatey&logo=chocolatey&logoColor=white&color=80B5E3"></a>
 </p>
 
 <p align="center">
@@ -44,7 +45,7 @@ the corner of your screen and it takes over the room.
 
 SFW Browser (SafeForWork Browser, SFWB) shows the page and nothing else. The toolbar waits at the top edge until your pointer gets
 there. The whole window can fade until the spreadsheet behind it shows through, stay above every other window, and
-disappear with one key when someone walks up. Its traffic goes through a free VPN, and ads are blocked before they
+disappear with a panic key when someone walks up. Its traffic goes through a free VPN, and ads are blocked before they
 load.
 
 ## Features
@@ -142,7 +143,7 @@ load.
   </tr>
   <tr>
     <td align="center"><sub>Fade it over your work</sub></td>
-    <td align="center"><sub>One key, and it's gone</sub></td>
+    <td align="center"><sub>Panic key, and it's gone</sub></td>
   </tr>
   <tr>
     <td><img src="docs/fill.gif" alt="Fill window mode: the player grows to fill the whole window"></td>
@@ -190,8 +191,11 @@ curl -fsSL https://sfwbrowser.vercel.app/install.sh | sh
 ```powershell
 # Windows, in PowerShell
 irm https://sfwbrowser.vercel.app/install.ps1 | iex
+```
 
-# Windows, with Chocolatey, in PowerShell as administrator
+On Windows with [Chocolatey](https://community.chocolatey.org/packages/sfw-browser), in PowerShell as administrator:
+
+```powershell
 choco install sfw-browser
 ```
 

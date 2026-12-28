@@ -120,6 +120,15 @@ h3 { font-size: 20px; font-weight: 750; letter-spacing: -.02em; margin: 6px 0 8p
 .ways .copy { min-height: 44px; min-width: 116px; justify-content: center; padding: 10px 16px; font-size: 15px; }
 .ways-soon { grid-column: 2 / -1; color: var(--dim); font-size: 15.5px; }
 .ways-read { margin: 6px 0 0; font-size: 14px; color: var(--dim); }
+/* the badge: package page, command and copy button in one pill */
+.choco { display: inline-flex; align-items: stretch; max-width: 100%; margin-top: 18px; border: 1px solid var(--line); border-radius: 12px; overflow: hidden; }
+.choco[hidden] { display: none; }
+.choco-by { display: inline-flex; align-items: center; gap: 10px; padding: 0 14px; background: #80b5e3; color: #0b1a26; font-size: 14px; white-space: nowrap; }
+.choco-by a { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; font-weight: 750; color: inherit; text-decoration: none; }
+.choco-by a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.choco-by a:focus-visible { outline: 2px solid #0b1a26; outline-offset: -2px; }
+.ways .choco code { flex: 0 1 auto; min-width: 0; display: flex; align-items: center; border: 0; border-radius: 0; }
+.ways .choco .copy { border-width: 0 0 0 1px; border-radius: 0; }
 .ways-live { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); margin: 0; }
 
 h2 + .facts { margin-top: 32px; }
@@ -233,6 +242,9 @@ button.btn[aria-busy="true"] { opacity: .6; cursor: progress; }
   .ways li { grid-template-columns: minmax(0, 1fr); padding: 16px 0; }
   .ways-soon { grid-column: 1; }
   .ways .copy { justify-self: start; }
+  .choco { display: flex; flex-direction: column; }
+  .ways .choco code { min-height: 44px; }
+  .ways .choco .copy { border-width: 1px 0 0; }
   /* phones: the page links get their own row under the brand; GitHub stays in the footer */
   .nav { flex-wrap: wrap; row-gap: 6px; }
   .nav nav { width: 100%; justify-content: space-between; gap: 13px; font-size: 14px; overflow-x: auto; scrollbar-width: none; }
