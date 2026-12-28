@@ -51,6 +51,15 @@ const assert=(c,m)=>{ if(!c){console.log('FAIL',m); process.exitCode=1} else con
    r=await p.evaluate(()=>{const q=document.getElementById('v').getBoundingClientRect();return [q.x,q.y,q.width,q.height,getComputedStyle(document.getElementById('v')).objectFit]});
    assert(r[0]===0&&r[1]===0&&r[2]===w&&r[3]===h&&r[4]==='contain',`absolute video covers ${w}x${h} window, object-fit contain: ${r}`);
  }
+ // A title under the video in the same column, and no fullscreen button we know: the player fills, the title doesn't come along.
+ await p.setViewportSize({width:500,height:400});
+ for (const [name,video] of [['a bare video','<video id=v style="width:320px;height:180px;display:block"></video>'],['a video in a player box','<section id=box style="position:relative"><video id=v style="width:320px;height:180px;display:block"></video><p id=sub style="position:absolute;bottom:4px;margin:0">subtitle</p></section>']]) {
+   await p.goto('data:text/html,'+encodeURIComponent('<!doctype html><div style="width:320px">'+video+'<h1 id=title style="font-size:20px">Title</h1><p>About it</p></div>'));
+   await p.evaluate(()=>window.__sfwbToggle());
+   r=await p.evaluate(()=>{const q=document.getElementById('v').getBoundingClientRect(),s=document.getElementById('sub');return [q.x,q.y,q.width,q.height,getComputedStyle(document.getElementById('title')).visibility,s?getComputedStyle(s).visibility:'visible']});
+   assert(r[0]===0&&r[1]===0&&r[2]===500&&r[3]===400&&r[4]==='hidden'&&r[5]==='visible',`${name} above a title fills the window, the title is hidden, a subtitle on the video isn't: ${r}`);
+   await p.keyboard.press('Escape');
+ }
  // Whole-page fullscreen (YouTube): nothing is hidden, the page lays itself out; the toolbar toggle goes through its button.
  await p.setViewportSize({width:500,height:400});
  for (const how of ['button','toggle']) {

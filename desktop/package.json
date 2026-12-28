@@ -1,7 +1,7 @@
 {
   "name": "sfw-browser",
   "productName": "SFW Browser",
-  "version": "0.10.0",
+  "version": "0.11.0-nightly.1",
   "description": "A minimal browser for watching videos in a small window while you work.",
   "main": "main.js",
   "author": "SFW Browser",

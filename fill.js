@@ -89,13 +89,15 @@
   HTMLVideoElement.prototype.webkitEnterFullscreen = function () { fill(playerBox(this)); };
   HTMLVideoElement.prototype.webkitExitFullscreen = () => unfill();
 
-  // The player box: the outermost ancestor that is still about the video's size (holds controls and subtitles).
+  // The player box: the outermost ancestor that is still about the video's size (holds controls and subtitles), and not
+  // the page's column: that one has the video's title or description under it.
   function playerBox(v) {
     const r = v.getBoundingClientRect(), area = Math.max(1, r.width * r.height);
     let el = v;
     for (let p = v.parentElement; p && p !== document.body && p !== document.documentElement; p = p.parentElement) {
       const q = p.getBoundingClientRect();
       if (q.width * q.height > area * 1.6) break;
+      if ([...p.querySelectorAll('h1, h2, h3, h4, h5, h6, p')].some(t => t.textContent.trim() && t.getClientRects().length && t.getBoundingClientRect().top >= r.bottom - 1)) break;
       el = p;
     }
     return el;

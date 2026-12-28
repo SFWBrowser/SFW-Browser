@@ -4,8 +4,7 @@ import Cocoa
 import WebKit
 
 /// Whether the browser can listen to its own sound (systemsound.swift). Here because a panel that offers it is taller.
-/// Not in the released app yet: it hasn't been tried with real sound and the permission question.
-let systemSoundSupported: Bool = { if #available(macOS 14.2, *) { return Bundle.main.bundleIdentifier != "app.sfwb.browser" } else { return false } }()
+let systemSoundSupported: Bool = { if #available(macOS 14.2, *) { return true } else { return false } }()
 
 extension Notification.Name { static let sfwbPlugins = Notification.Name("sfwbPlugins") }
 let pluginsURL = URL(string: "sfwb://plugins")!

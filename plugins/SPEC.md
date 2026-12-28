@@ -160,7 +160,7 @@ which video or audio the person uses; its header lists the messages. The host (`
   files of the same site and streaming players, WebKit only for files; protected videos never. Where it isn't given, the
   panel says so. WebKit's playback also stops at each change of speed once a page listens to its sound, so on the Mac
   silent parts are skipped only with the next one.
-- **Use the system sound** (Mac, macOS 14.2 or later, off; still being tried, so the released app doesn't offer it): both work on every site, because the browser takes the sound
+- **Use the system sound** (Mac, macOS 14.2 or later, off until it is turned on): both work on every site, because the browser takes the sound
   of its own pages from macOS instead (a CoreAudio process tap, `systemsound.swift`). Turning it on first shows what that
   means: macOS asks for the System Audio Recording permission, and shows a recording indicator while it listens. It
   listens only while a video plays that needs it, hears only this browser, and keeps nothing.

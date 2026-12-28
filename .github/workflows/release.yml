@@ -59,7 +59,7 @@ jobs:
       - name: Build the universal app
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_TYPE" = tag ] || VERSION=0.0.0
+          [ "$GITHUB_REF_TYPE" = tag ] || VERSION=$(sed -n 's/^  "version": "\(.*\)",/\1/p' desktop/package.json)
           mkdir -p out
           UNIVERSAL=1 VERSION="$VERSION" ./build.sh out
           cd out && ditto -c -k --keepParent "SFW Browser.app" "../SFW-Browser-macOS-$VERSION.zip"
@@ -83,7 +83,7 @@ jobs:
       - name: Build the universal app
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
-          [ "$GITHUB_REF_TYPE" = tag ] || VERSION=0.0.0
+          [ "$GITHUB_REF_TYPE" = tag ] || VERSION=$(sed -n 's/^  "version": "\(.*\)",/\1/p' desktop/package.json)
           mkdir -p out
           UNIVERSAL=1 VERSION="$VERSION" ./build.sh out
           cd out && ditto -c -k --keepParent "SFW Browser.app" "../SFW-Browser-macOS-$VERSION.zip"

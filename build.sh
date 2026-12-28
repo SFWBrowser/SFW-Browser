@@ -131,7 +131,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>SFWB</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>${VERSION:-0.10.0}</string>
+  <key>CFBundleShortVersionString</key><string>${VERSION:-0.11.0-nightly.1}</string>
   <key>LSMinimumSystemVersion</key><string>13.0</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAudioCaptureUsageDescription</key><string>Video+ player listens to this browser's own sound to remove background noise and skip silent parts. Nothing is recorded or kept.</string>
